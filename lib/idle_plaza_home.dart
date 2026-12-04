@@ -4,12 +4,14 @@ import 'package:flutter/material.dart';
 import 'package:omni_core_ui/omni_core_ui.dart' show OmniOta;
 
 import 'plaza_scene_screen.dart';
+import 'spades_table_screen.dart';
 import 'src/arcade_scene_image.dart';
 import 'src/arcade_store.dart';
 import 'src/brawler_launch.dart';
 import 'src/plaza_foundations.dart';
 import 'src/idle_engine.dart';
 import 'src/idle_store.dart';
+import 'src/spades/session.dart' show SpadesSaveSlot;
 
 /// ============================================================================
 /// IDLE PLAZA (embeddable root screen)
@@ -22,7 +24,8 @@ import 'src/idle_store.dart';
 /// to 24 h per claim) and is saved on this phone. The Arcade is the Plaza's
 /// first store (ground level, Avenue 1): the Brawler cabinet stands first —
 /// the game itself still runs from its own app build, and its cabinet's
-/// Play button opens it — and 9x9 second, in design. Not built yet: other
+/// Play button opens it — and 9x9 second, in design. Spades (cabinet 04)
+/// plays in-app: its Play button pushes the table. Not built yet: other
 /// skills and syncing progress to Omni Node.
 /// ============================================================================
 
@@ -33,7 +36,11 @@ class IdlePlazaHome extends StatefulWidget {
   /// the real one, which opens the installed Brawler by package name).
   final BrawlerLauncher? brawlerLauncher;
 
-  const IdlePlazaHome({super.key, this.brawlerLauncher});
+  /// Override where the Spades game in progress is saved (tests pass an
+  /// in-memory slot; the app uses Idle Plaza's store on this phone).
+  final SpadesSaveSlot? spadesSaveSlot;
+
+  const IdlePlazaHome({super.key, this.brawlerLauncher, this.spadesSaveSlot});
 
   @override
   State<IdlePlazaHome> createState() => _IdlePlazaHomeState();
@@ -220,7 +227,7 @@ class _IdlePlazaHomeState extends State<IdlePlazaHome> with WidgetsBindingObserv
         const SizedBox(height: 12),
         _buildDestinationTile(
           title: 'The Arcade',
-          subtitle: 'The Plaza\'s first store — Brawler here, 9x9 in design',
+          subtitle: 'The Plaza\'s first store — Brawler, Spades, 9x9 in design',
           icon: Icons.sports_esports,
           color: const Color(0xFFBB86FC),
           onTap: () => setState(() => _currentZoneIndex = 1),
@@ -308,7 +315,7 @@ class _IdlePlazaHomeState extends State<IdlePlazaHome> with WidgetsBindingObserv
           title: storefront.name,
           subtitle: "The Plaza's first store — ${storefront.placement}. "
               'Cabinet 01 is the Brawler, nearly complete and actually '
-              'here. Cabinet 02 is 9x9, in design.',
+              'here. Cabinet 02 is 9x9, in design. Spades plays right here.',
         ),
         const SizedBox(height: 20),
         const Text('Cabinets',
@@ -451,6 +458,7 @@ class _IdlePlazaHomeState extends State<IdlePlazaHome> with WidgetsBindingObserv
                 ),
               ),
             if (cabinet.id == 'brawler') ..._buildBrawlerSheetSections(context),
+            if (cabinet.id == 'spades') ..._buildSpadesSheetSections(context),
             if (cabinet.id == 'nine-by-nine')
               ..._buildNineByNineSheetSections(),
             ],
@@ -490,6 +498,32 @@ class _IdlePlazaHomeState extends State<IdlePlazaHome> with WidgetsBindingObserv
         ),
       ),
     ];
+  }
+
+  List<Widget> _buildSpadesSheetSections(BuildContext sheetContext) {
+    return [
+      const SizedBox(height: 12),
+      SizedBox(
+        width: double.infinity,
+        height: 52,
+        child: FilledButton.icon(
+          onPressed: () => _openSpades(sheetContext),
+          icon: const Icon(Icons.play_arrow),
+          label: const Text('Play Spades', style: TextStyle(fontSize: 16)),
+        ),
+      ),
+    ];
+  }
+
+  /// Play on the Spades cabinet: close the sheet and push the in-app table.
+  /// Unlike the Brawler this is not a cross-app launch: Spades runs here.
+  void _openSpades(BuildContext sheetContext) {
+    Navigator.of(sheetContext).pop();
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => SpadesTableScreen(saveSlot: widget.spadesSaveSlot),
+      ),
+    );
   }
 
   /// Play on the Brawler cabinet: open the installed Brawler app. If it
