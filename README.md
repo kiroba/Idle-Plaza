@@ -14,3 +14,6 @@ flutter build apk --release --target-platform android-arm64
 Shared code comes from [Omni-Core-UI](https://github.com/kiroba/Omni-Core-UI), pinned by tag in `pubspec.yaml`. Android package: `com.omniverse.idle_plaza`.
 
 CI here makes test builds (debug key). Signed releases still come from the monorepo's `release.yml` until release orchestration moves.
+
+## Spades
+A pure-Dart Spades engine and bots live in `lib/src/spades/` (no UI yet). Rules, the `SpadesRules` house-rules config and the API are in [docs/SPADES.md](docs/SPADES.md).
