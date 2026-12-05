@@ -77,3 +77,18 @@ Read state from `phase`, `currentTurn`, `dealer`, `hand(seat)`, `bids`, `tricksT
 ### Saving
 
 After every move the screen writes `SpadesSession.encode()` (`{"v":1,"seed":…,"dealer":…,"moves":["b0:3","p1:AS","n",…]}`) to Idle Plaza's key-value store under `spades.game`. Opening the table replays the moves on the same seeded deal. A save that doesn't replay cleanly, or a finished game, starts a new game instead. Bump `SpadesSession.saveVersion` if the move codes or the rules change.
+
+## Online tables over the LAN (draft, v5.8.0)
+
+`lib/src/spades/net/` (plain Dart) lets one phone host a table that up to three phones on the same Wi-Fi join. LAN only; there is no mesh discovery.
+
+- **Host-authoritative.** Only the host runs the engine. Guests send intents (bid, play, move seat, leave); the host checks each with the engine and answers an illegal, out-of-turn or not-your-seat move with a `nack` that changes nothing.
+- **Hidden hands.** After every change each seat gets its own `state`: public facts plus that seat's hand only. The deal seed and the move log are sent once, in the `end` frame after game over, so anyone can replay and check the game (`SpadesTableGuest.replayRecord`).
+- **Seats.** Fixed partners 0 & 2 vs 1 & 3. The host moves players between open seats in the lobby. Start fills open seats with bots (1 human + 3 bots up to 4 humans). Nobody new joins after Start.
+- **Drops.** A guest that drops keeps its seat for 30 s, then a bot stands in; the same key can take the seat back until game over. An optional per-table turn timer (off by default) lets the bot make one move for a slow player. No host migration: if the host goes, every guest sees "Host left the table."
+- **Transport.** `SpadesTransport` is the seam; `LanSpadesTransport` is a `dart:io` WebSocket on TCP 5078 (+9 fallbacks; Brawler keeps 5077) with a signed Ed25519 hello/challenge/ready handshake. Joining pins the host key (QR / listing) or uses the 6-digit code + IP:port.
+- **Player key.** A minimal Idle Plaza Ed25519 key (`SpadesIdentity.loadOrCreate`), stored in the Idle Plaza key-value store under `spades.identity.v1`, like the app's other local data. TODO: migrate to omni_identity_kit.
+
+**Security (flag for security review before any public or party use):**
+1. v1 LAN frames are plaintext. Anyone on the same network can read them. v1 LAN play is not private and not encrypted.
+2. The 6-digit join code is derived from sha256(tableId). It is a public-by-design convenience code, not a secret and not access control.
