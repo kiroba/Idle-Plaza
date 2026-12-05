@@ -16,4 +16,4 @@ Shared code comes from [Omni-Core-UI](https://github.com/kiroba/Omni-Core-UI), p
 CI here makes test builds (debug key). Signed releases still come from the monorepo's `release.yml` until release orchestration moves.
 
 ## Spades
-A pure-Dart Spades engine and bots live in `lib/src/spades/` (no UI yet). Rules, the `SpadesRules` house-rules config and the API are in [docs/SPADES.md](docs/SPADES.md).
+Spades Lounge is Arcade cabinet 04 and plays in-app: you and a bot partner against two bots (`lib/spades_table_screen.dart`). The pure-Dart engine and bots live in `lib/src/spades/`, and the game in progress is saved on the phone. Rules, the `SpadesRules` house-rules config and the API are in [docs/SPADES.md](docs/SPADES.md).

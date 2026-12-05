@@ -12,3 +12,4 @@ export 'game.dart';
 export 'rng.dart';
 export 'rules.dart';
 export 'scoring.dart';
+export 'session.dart';

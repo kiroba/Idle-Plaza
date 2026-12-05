@@ -1,6 +1,6 @@
 # Spades engine (`lib/src/spades/`)
 
-Pure Dart, no Flutter imports. PR 1 is the rules engine and bots only; the table UI and the Arcade entry come in PR 2.
+Pure Dart, no Flutter imports. PR 1 added the rules engine and bots; PR 2 added the table screen (`lib/spades_table_screen.dart`), the session/save layer (`session.dart`) and the Arcade entry.
 
 | File | What it holds |
 |---|---|
@@ -10,6 +10,7 @@ Pure Dart, no Flutter imports. PR 1 is the rules engine and bots only; the table
 | `scoring.dart` | `scoreTeamHand()` and `decideWinner()`, both pure |
 | `game.dart` | `SpadesGame` state machine, `trickWinner()`, `SpadesIllegalMove` |
 | `bot.dart` | `SpadesBot` interface, `SpadesBotView` (own hand + public info only), `HeuristicBot`, `playBotGame()` |
+| `session.dart` | `SpadesSession`: you in seat 0 plus bots, a move log, `encode()`/`decode()` save by seed + replay; `SpadesSaveSlot`; hand-summary text |
 | `spades.dart` | Barrel export |
 
 ## Rules (defaults)
@@ -60,3 +61,19 @@ Read state from `phase`, `currentTurn`, `dealer`, `hand(seat)`, `bids`, `tricksT
 ## Sanity check
 
 `dart run tool/spades_sim.dart 1000` plays bot games and prints win rates per team (plain Dart, from a harness with `package:idle_plaza` resolvable).
+
+## The table screen (PR 2)
+
+`SpadesTableScreen` (`lib/spades_table_screen.dart`) is pushed from the Arcade's Spades Lounge cabinet (Play Spades). It has no MaterialApp of its own.
+
+- You sit at the bottom (seat 0), Partner at the top, West (left) and East (right) are the bot opponents. Play goes clockwise: You, West, Partner, East.
+- Your hand is a slightly fanned grid of text cards (♠♥♦♣, red/black), at most two rows, about 48 px per card. On your turn illegal cards are greyed out and can't be tapped; one tap plays a legal card.
+- Bidding: a panel over the felt with Nil and 1-13, each button 56x52. The button the bot would pick for your hand is filled in, and the hint says it in words.
+- Bots act 600 ms apart, and a finished trick stays on the felt for 1.1 s (winning card outlined) before it clears.
+- The score strip shows both teams' scores and bags, whether spades are broken, and the hand number. Each seat badge shows its bid and tricks won, the dealer (D), and a yellow outline on whoever is to act.
+- After each hand there's a summary for both teams (contract, made/set, nil results, bags, bag penalties, hand points, running score) with a Next hand button. At game end it shows the winner and a New game button.
+- Each new game gets a fresh random seed and first dealer (`Random.secure`).
+
+### Saving
+
+After every move the screen writes `SpadesSession.encode()` (`{"v":1,"seed":…,"dealer":…,"moves":["b0:3","p1:AS","n",…]}`) to Idle Plaza's key-value store under `spades.game`. Opening the table replays the moves on the same seeded deal. A save that doesn't replay cleanly, or a finished game, starts a new game instead. Bump `SpadesSession.saveVersion` if the move codes or the rules change.

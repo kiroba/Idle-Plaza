@@ -8,8 +8,9 @@
 /// in the Storefront A shell (see the foundations catalog — the pond sits
 /// in front of Storefront A, so the Arcade faces the pond). Cabinet 01 is
 /// the Brawler — nearly complete, actually here, the playtest build.
-/// Cabinet 02 is 9x9 — design-stage, honestly marked as such. The two
-/// small cabinets behind them (Janken, Spades) are coming soon.
+/// Cabinet 02 is 9x9 — design-stage, honestly marked as such. Behind
+/// them, Janken is coming soon and Spades (cabinet 04) is playable right
+/// here: it opens the in-app table (lib/spades_table_screen.dart).
 ///
 /// The Brawler's game itself still runs from its own app build — this
 /// slice is the storefront home for it, not a launcher. Launch wiring is
@@ -190,10 +191,13 @@ const ArcadeStorefront arcadeStorefront = ArcadeStorefront(
     ArcadeCabinet(
       id: 'spades',
       name: 'Spades Lounge',
-      tagline: 'Casual card strategy',
-      status: ArcadeCabinetStatus.comingSoon,
+      tagline: 'Partnership Spades vs bots — plays right here',
+      status: ArcadeCabinetStatus.playable,
       details: [
-        'A quiet card table at the back of the Arcade',
+        'You and a bot partner against two bot opponents',
+        'Bid Nil to 13, spades break, bags count — first team to 500 wins',
+        'Plays right here in the Plaza, no other app needed',
+        'Your game in progress is saved on this phone',
       ],
     ),
   ],
