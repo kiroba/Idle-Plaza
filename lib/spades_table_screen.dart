@@ -318,7 +318,8 @@ class _SpadesTableScreenState extends State<SpadesTableScreen> {
   void _onOnlineChange() {
     final st = widget.online!.state;
     if (st != null) {
-      final key = st.handNumber * 100 + st.tricksTaken.fold(0, (a, b) => a + b);
+      final key =
+          st.handNumber * 100 + st.tricksTaken.fold<int>(0, (a, b) => a + b);
       final last = st.lastTrick;
       if (_lastTrickKey != null &&
           key > _lastTrickKey! &&
