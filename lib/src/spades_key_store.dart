@@ -22,7 +22,8 @@ class IdleStoreSpadesKeySlot implements SpadesKeySlot {
   @override
   Future<String?> read() async {
     await _open();
-    return _store.isPersistent ? _store.read(SpadesIdentity.storeKey) : _memory;
+    if (!_store.isPersistent) return _memory;
+    return _store.read(SpadesIdentity.storeKey);
   }
 
   @override
