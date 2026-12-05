@@ -181,13 +181,15 @@ class SpadesSession {
 }
 
 /// Plain-words lines for one team's hand result, for the hand-over summary.
-/// [team] 0 is you and your partner.
+/// [team] 0 is you and your partner. [nameOf] names a seat (defaults to
+/// [seatName]; an online table passes the players' names).
 List<String> describeTeamHand(
   TeamHandScore t,
   List<int> bids,
   List<int> tricks,
-  SpadesRules rules,
-) {
+  SpadesRules rules, {
+  String Function(int seat) nameOf = seatName,
+}) {
   String pts(int n) => n >= 0 ? '+$n' : '$n';
   final seats = [t.team, t.team + 2];
   final lines = <String>[];
@@ -203,7 +205,7 @@ List<String> describeTeamHand(
     if (rules.isNil(bids[s])) {
       final made = tricks[s] == 0;
       lines.add(
-        '${seatName(s)} nil ${made ? 'made' : 'failed'} '
+        '${nameOf(s)} nil ${made ? 'made' : 'failed'} '
         '${pts(made ? rules.nilBonus : -rules.nilPenalty)}',
       );
     }

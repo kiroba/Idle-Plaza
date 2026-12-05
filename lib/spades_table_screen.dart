@@ -3,21 +3,30 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import 'src/idle_store.dart';
+import 'src/spades/net/client.dart';
+import 'src/spades/net/guest.dart';
+import 'src/spades/net/lobby.dart';
+import 'src/spades/net/table_state.dart';
 import 'src/spades/spades.dart' as sp;
 
 /// ============================================================================
 /// SPADES LOUNGE — the table screen (Arcade cabinet 04)
 /// ============================================================================
-/// Partnership Spades against bots, played right here in the Plaza. You sit
-/// at the bottom (seat 0), your bot partner at the top, the two bot
-/// opponents left (West) and right (East). Rules and scoring are the pure
-/// Dart engine in lib/src/spades/ (see docs/SPADES.md); this screen only
-/// draws it and takes your taps.
+/// Partnership Spades. Two ways in, one screen:
+///
+/// * Against bots (the default): you sit at the bottom (seat 0), your bot
+///   partner at the top, the two bot opponents left (West) and right
+///   (East). This screen runs the pure Dart engine in lib/src/spades/ (see
+///   docs/SPADES.md) and saves the game on this phone after every move
+///   (seed + move list, replayed on open).
+/// * At an online table on the same Wi-Fi ([SpadesTableScreen.online]):
+///   the host phone runs the game; this screen only draws the state the
+///   host sends for this seat and sends taps back as intents. You are
+///   always drawn at the bottom and your partner at the top. Nothing is
+///   saved; a connection dot with words says how the link is.
 ///
 /// Like every Idle Plaza screen it has no MaterialApp of its own: the Arcade
-/// pushes it as a route. The game in progress is saved on this phone after
-/// every move (seed + move list, replayed on open), so closing the app does
-/// not lose it.
+/// pushes it as a route.
 /// ============================================================================
 
 /// Idle Plaza's key-value store as the Spades save slot.
@@ -67,6 +76,9 @@ class SpadesTableScreen extends StatefulWidget {
   /// How long a finished trick stays on the table before it is cleared.
   final Duration trickPause;
 
+  /// An online table seat (host or guest). Null for a game against bots.
+  final SpadesTableClient? online;
+
   const SpadesTableScreen({
     super.key,
     this.saveSlot,
@@ -74,7 +86,17 @@ class SpadesTableScreen extends StatefulWidget {
     this.firstDealer = 0,
     this.botDelay = const Duration(milliseconds: 600),
     this.trickPause = const Duration(milliseconds: 1100),
-  });
+  }) : online = null;
+
+  /// The table for one seat at an online game.
+  const SpadesTableScreen.online({
+    super.key,
+    required SpadesTableClient this.online,
+    this.trickPause = const Duration(milliseconds: 1100),
+  }) : saveSlot = null,
+       seed = null,
+       firstDealer = 0,
+       botDelay = const Duration(milliseconds: 600);
 
   @override
   State<SpadesTableScreen> createState() => _SpadesTableScreenState();
@@ -87,6 +109,134 @@ const Color _accent = Color(0xFFBB86FC);
 const Color _teal = Color(0xFF03DAC6);
 const Color _turnColor = Color(0xFFFFD54F);
 
+/// Everything the table draws, whichever way the game is run. Seats are the
+/// engine's seats (0-3); [mySeat] is the one drawn at the bottom.
+abstract class _TableModel {
+  int get mySeat;
+  sp.SpadesRules get rules;
+  sp.SpadesPhase get phase;
+  int get handNumber;
+  int get dealer;
+  int? get turn;
+  List<int?> get bids;
+  List<int> get tricks;
+  bool get spadesBroken;
+  List<int> get scores;
+  List<int> get bags;
+  sp.HandResult? get lastHand;
+  int? get winningTeam;
+  SpadesTrickView? get trick;
+  List<sp.Card> get hand;
+  List<sp.Card> get legal;
+  int get hint;
+  String nameOf(int seat);
+
+  int get myTeam => sp.SpadesGame.teamOf(mySeat);
+  bool get myTurn => turn == mySeat;
+}
+
+/// A game against bots on this phone.
+class _LocalModel extends _TableModel {
+  _LocalModel(this.s);
+  final sp.SpadesSession s;
+  sp.SpadesGame get g => s.game;
+
+  @override
+  int get mySeat => sp.SpadesSession.humanSeat;
+  @override
+  sp.SpadesRules get rules => g.rules;
+  @override
+  sp.SpadesPhase get phase => g.phase;
+  @override
+  int get handNumber => g.handNumber;
+  @override
+  int get dealer => g.dealer;
+  @override
+  int? get turn => g.currentTurn;
+  @override
+  List<int?> get bids => g.bids;
+  @override
+  List<int> get tricks => g.tricksTaken;
+  @override
+  bool get spadesBroken => g.isSpadesBroken;
+  @override
+  List<int> get scores => g.scores;
+  @override
+  List<int> get bags => g.bags;
+  @override
+  sp.HandResult? get lastHand => g.lastHandResult;
+  @override
+  int? get winningTeam => g.winningTeam;
+  @override
+  SpadesTrickView? get trick =>
+      g.currentTrick == null ? null : SpadesTrickView.of(g.currentTrick!);
+  @override
+  List<sp.Card> get hand => g.hand(mySeat);
+  @override
+  List<sp.Card> get legal => g.legalPlays(mySeat);
+  @override
+  int get hint => s.suggestedBid();
+  @override
+  String nameOf(int seat) => sp.seatName(seat);
+}
+
+/// One seat's view of an online table, as the host sent it.
+class _OnlineModel extends _TableModel {
+  _OnlineModel(this.st, this.lobby);
+  final SpadesTableState st;
+  final SpadesLobby lobby;
+
+  @override
+  int get mySeat => st.seat;
+  @override
+  sp.SpadesRules get rules => st.rules;
+  @override
+  sp.SpadesPhase get phase => st.phase;
+  @override
+  int get handNumber => st.handNumber;
+  @override
+  int get dealer => st.dealer;
+  @override
+  int? get turn => st.turn;
+  @override
+  List<int?> get bids => st.bids;
+  @override
+  List<int> get tricks => st.tricksTaken;
+  @override
+  bool get spadesBroken => st.spadesBroken;
+  @override
+  List<int> get scores => st.scores;
+  @override
+  List<int> get bags => st.bags;
+  @override
+  sp.HandResult? get lastHand => st.lastHand;
+  @override
+  int? get winningTeam => st.winningTeam;
+  @override
+  SpadesTrickView? get trick => st.trick;
+  @override
+  List<sp.Card> get hand => st.hand;
+  @override
+  List<sp.Card> get legal => st.legal;
+  @override
+  int get hint => st.hint ?? 1;
+  @override
+  String nameOf(int seat) {
+    if (seat == mySeat) return 'You';
+    final s = lobby.seats[seat];
+    return switch (s.kind) {
+      SpadesSeatKind.human =>
+        s.botStandIn
+            ? '${s.name} (bot)'
+            : s.connected
+            ? s.name
+            : '${s.name} (away)',
+      SpadesSeatKind.bot => 'Bot ${seat + 1}',
+      SpadesSeatKind.open => 'Seat ${seat + 1}',
+    };
+  }
+}
+
 class _SpadesTableScreenState extends State<SpadesTableScreen> {
   late final sp.SpadesSaveSlot _slot = widget.saveSlot ?? IdleStoreSpadesSlot();
 
@@ -94,12 +244,25 @@ class _SpadesTableScreenState extends State<SpadesTableScreen> {
   bool _resumed = false;
 
   /// A finished trick held on the table for [SpadesTableScreen.trickPause].
-  sp.Trick? _shownTrick;
+  SpadesTrickView? _shownTrick;
   Timer? _timer;
+
+  // Online only.
+  StreamSubscription<void>? _onlineSub;
+  int? _lastTrickKey;
+  int _sentSeq = -1;
+
+  bool get _isOnline => widget.online != null;
 
   @override
   void initState() {
     super.initState();
+    final online = widget.online;
+    if (online != null) {
+      _onlineSub = online.changes.listen((_) => _onOnlineChange());
+      _onOnlineChange();
+      return;
+    }
     if (widget.seed != null) {
       _s = sp.SpadesSession(
         seed: widget.seed!,
@@ -134,12 +297,96 @@ class _SpadesTableScreenState extends State<SpadesTableScreen> {
   @override
   void dispose() {
     _timer?.cancel();
+    _onlineSub?.cancel();
     super.dispose();
   }
 
+  _TableModel? get _model {
+    final online = widget.online;
+    if (online != null) {
+      final st = online.state;
+      return st == null ? null : _OnlineModel(st, online.lobby);
+    }
+    final s = _s;
+    return s == null ? null : _LocalModel(s);
+  }
+
+  // ---- Online ----------------------------------------------------------------
+
+  /// A new state from the host: hold a just-finished trick on the felt for
+  /// a moment so everyone sees who won it, then redraw.
+  void _onOnlineChange() {
+    final st = widget.online!.state;
+    if (st != null) {
+      final key = st.handNumber * 100 + st.tricksTaken.fold(0, (a, b) => a + b);
+      final last = st.lastTrick;
+      if (_lastTrickKey != null &&
+          key > _lastTrickKey! &&
+          last != null &&
+          last.winner != null) {
+        _shownTrick = last;
+        _timer?.cancel();
+        _timer = Timer(widget.trickPause, () {
+          if (!mounted) return;
+          setState(() => _shownTrick = null);
+        });
+      }
+      _lastTrickKey = key;
+    }
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _confirmLeave() async {
+    final online = widget.online!;
+    final over =
+        online.status == SpadesTableStatus.ended ||
+        online.state?.phase == sp.SpadesPhase.gameOver;
+    if (!over) {
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Leave the table?'),
+          content: Text(
+            online.isHost
+                ? 'You are the host. Leaving ends the game for everyone.'
+                : 'A bot will play your seat. You can rejoin until the game ends.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: const Text('Stay'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: const Text('Leave'),
+            ),
+          ],
+        ),
+      );
+      if (ok != true) return;
+    }
+    await online.leave();
+    if (mounted) Navigator.of(context).pop();
+  }
+
+  Future<void> _rejoin() async {
+    final g = widget.online;
+    if (g is! SpadesTableGuest) return;
+    try {
+      await g.rejoin();
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Could not rejoin: ${_plainError(e)}')),
+      );
+    }
+  }
+
+  // ---- Local game --------------------------------------------------------------
+
   void _save() {
     final s = _s;
-    if (s == null) return;
+    if (s == null || _isOnline) return;
     // Fire and forget: a failed write only means this move isn't saved.
     unawaited(_slot.write(s.encode()).catchError((Object _) {}));
   }
@@ -151,7 +398,7 @@ class _SpadesTableScreenState extends State<SpadesTableScreen> {
     _timer?.cancel();
     _timer = null;
     final s = _s;
-    if (s == null || !mounted) return;
+    if (s == null || !mounted || _isOnline) return;
     if (_shownTrick != null) {
       _timer = Timer(widget.trickPause, () {
         if (!mounted) return;
@@ -164,7 +411,9 @@ class _SpadesTableScreenState extends State<SpadesTableScreen> {
       _timer = Timer(widget.botDelay, () {
         if (!mounted) return;
         final done = s.stepBot();
-        setState(() => _shownTrick = done);
+        setState(
+          () => _shownTrick = done == null ? null : SpadesTrickView.of(done),
+        );
         _save();
         _schedule();
       });
@@ -172,6 +421,20 @@ class _SpadesTableScreenState extends State<SpadesTableScreen> {
   }
 
   void _onBid(int n) {
+    final online = widget.online;
+    if (online != null) {
+      final st = online.state;
+      if (st == null ||
+          _paused ||
+          st.phase != sp.SpadesPhase.bidding ||
+          !st.myTurn ||
+          _sentSeq == st.seq) {
+        return;
+      }
+      _sentSeq = st.seq;
+      online.bid(n);
+      return;
+    }
     final s = _s;
     if (s == null ||
         _paused ||
@@ -188,6 +451,21 @@ class _SpadesTableScreenState extends State<SpadesTableScreen> {
   }
 
   void _onPlay(sp.Card card) {
+    final online = widget.online;
+    if (online != null) {
+      final st = online.state;
+      if (st == null ||
+          _paused ||
+          st.phase != sp.SpadesPhase.playing ||
+          !st.myTurn ||
+          !st.legal.contains(card) ||
+          _sentSeq == st.seq) {
+        return;
+      }
+      _sentSeq = st.seq;
+      online.play(card);
+      return;
+    }
     final s = _s;
     if (s == null ||
         _paused ||
@@ -197,7 +475,8 @@ class _SpadesTableScreenState extends State<SpadesTableScreen> {
       return;
     }
     setState(() {
-      _shownTrick = s.play(sp.SpadesSession.humanSeat, card);
+      final done = s.play(sp.SpadesSession.humanSeat, card);
+      _shownTrick = done == null ? null : SpadesTrickView.of(done);
       _resumed = false;
     });
     _save();
@@ -256,16 +535,32 @@ class _SpadesTableScreenState extends State<SpadesTableScreen> {
   Widget build(BuildContext context) {
     final landscape =
         MediaQuery.of(context).orientation == Orientation.landscape;
-    final slot = _slot;
-    final saved = slot is! IdleStoreSpadesSlot || slot.isPersistent;
-    final subtitle = _s == null
-        ? 'Loading…'
-        : _resumed
-        ? 'Resumed your saved game'
-        : saved
-        ? 'Game saved on this phone'
-        : 'Game not saved (storage unavailable)';
-    return Scaffold(
+    final m = _model;
+    final online = widget.online;
+    final Widget subtitleWidget;
+    if (online != null) {
+      subtitleWidget = SpadesConnectionDot.forClient(online);
+    } else {
+      final slot = _slot;
+      final saved = slot is! IdleStoreSpadesSlot || slot.isPersistent;
+      final subtitle = _s == null
+          ? 'Loading…'
+          : _resumed
+          ? 'Resumed your saved game'
+          : saved
+          ? 'Game saved on this phone'
+          : 'Game not saved (storage unavailable)';
+      subtitleWidget = Text(
+        subtitle,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(
+          color: saved ? _teal : Colors.orangeAccent,
+          fontSize: 11,
+        ),
+      );
+    }
+    final scaffold = Scaffold(
       appBar: AppBar(
         toolbarHeight: landscape ? 44 : null,
         backgroundColor: _panel,
@@ -278,65 +573,162 @@ class _SpadesTableScreenState extends State<SpadesTableScreen> {
               overflow: TextOverflow.ellipsis,
               style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18),
             ),
-            if (!landscape)
-              Text(
-                subtitle,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  color: saved ? _teal : Colors.orangeAccent,
-                  fontSize: 11,
-                ),
-              ),
+            if (!landscape || online != null) subtitleWidget,
           ],
         ),
         actions: [
-          IconButton(
-            tooltip: 'New game',
-            iconSize: 28,
-            icon: const Icon(Icons.refresh),
-            onPressed: _s == null ? null : _confirmNewGame,
-          ),
+          if (online == null)
+            IconButton(
+              tooltip: 'New game',
+              iconSize: 28,
+              icon: const Icon(Icons.refresh),
+              onPressed: _s == null ? null : _confirmNewGame,
+            )
+          else
+            IconButton(
+              tooltip: 'Leave table',
+              iconSize: 28,
+              icon: const Icon(Icons.logout),
+              onPressed: _confirmLeave,
+            ),
         ],
       ),
       body: SafeArea(
-        child: _s == null
-            ? const Center(child: Text('Shuffling…'))
-            : _buildTable(_s!, landscape),
+        child: m == null
+            ? Center(
+                child: Text(
+                  online == null ? 'Shuffling…' : 'Waiting for the deal…',
+                ),
+              )
+            : _buildTable(m, landscape),
       ),
+    );
+    if (online == null) return scaffold;
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _confirmLeave();
+      },
+      child: scaffold,
     );
   }
 
-  Widget _buildTable(sp.SpadesSession s, bool landscape) {
-    final g = s.game;
+  Widget _buildTable(_TableModel m, bool landscape) {
+    final online = widget.online;
     final showSummary =
         !_paused &&
-        (g.phase == sp.SpadesPhase.handOver ||
-            g.phase == sp.SpadesPhase.gameOver);
-    final showBids =
-        !_paused && g.phase == sp.SpadesPhase.bidding && s.isHumanTurn;
+        (m.phase == sp.SpadesPhase.handOver ||
+            m.phase == sp.SpadesPhase.gameOver);
+    final showBids = !_paused && m.phase == sp.SpadesPhase.bidding && m.myTurn;
+    final ended =
+        online != null &&
+        online.status == SpadesTableStatus.ended &&
+        m.phase != sp.SpadesPhase.gameOver;
     return Stack(
       children: [
         Column(
           children: [
-            _buildScoreStrip(g),
+            _buildScoreStrip(m),
+            if (online != null) _buildOnlineStrip(online),
             Expanded(
               child: Stack(
                 children: [
-                  Positioned.fill(child: _buildFelt(s)),
-                  if (showBids) Positioned.fill(child: _buildBidPanel(s)),
+                  Positioned.fill(child: _buildFelt(m)),
+                  if (showBids) Positioned.fill(child: _buildBidPanel(m)),
                 ],
               ),
             ),
-            _buildHand(s, landscape),
+            _buildHand(m, landscape),
           ],
         ),
-        if (showSummary) Positioned.fill(child: _buildSummary(s)),
+        if (showSummary && !ended) Positioned.fill(child: _buildSummary(m)),
+        if (ended) Positioned.fill(child: _buildEnded(online!)),
       ],
     );
   }
 
-  Widget _buildScoreStrip(sp.SpadesGame g) {
+  /// "Waiting for …" and the host's reason for a refused move.
+  Widget _buildOnlineStrip(SpadesTableClient c) {
+    final waiting = spadesWaitingFor(c);
+    final err = c.lastError;
+    if (waiting == null && err == null) return const SizedBox.shrink();
+    return Container(
+      width: double.infinity,
+      color: _panel,
+      padding: const EdgeInsets.fromLTRB(8, 0, 8, 6),
+      child: Text(
+        err ?? waiting!,
+        key: const ValueKey('online-status'),
+        textAlign: TextAlign.center,
+        maxLines: 2,
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(
+          fontSize: 13,
+          color: err != null ? Colors.redAccent : Colors.white70,
+        ),
+      ),
+    );
+  }
+
+  Widget _buildEnded(SpadesTableClient c) {
+    final canRejoin = c is SpadesTableGuest && c.canRejoin;
+    return Container(
+      color: Colors.black.withValues(alpha: 0.75),
+      alignment: Alignment.center,
+      padding: const EdgeInsets.all(16),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 420),
+        child: Card(
+          color: const Color(0xFF1A1A2E),
+          child: Padding(
+            padding: const EdgeInsets.all(18),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  c.endedReason ?? 'The table closed.',
+                  key: const ValueKey('table-ended'),
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                    fontSize: 20,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+                const SizedBox(height: 16),
+                if (canRejoin) ...[
+                  SizedBox(
+                    height: 52,
+                    child: FilledButton.icon(
+                      onPressed: _rejoin,
+                      icon: const Icon(Icons.refresh),
+                      label: const Text(
+                        'Try to rejoin',
+                        style: TextStyle(fontSize: 17),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                ],
+                SizedBox(
+                  height: 52,
+                  child: OutlinedButton(
+                    onPressed: () => Navigator.of(context).pop(),
+                    child: const Text(
+                      'Back to the Lounge',
+                      style: TextStyle(fontSize: 17),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildScoreStrip(_TableModel m) {
     Widget team(String label, int t, Color color) => Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
       decoration: BoxDecoration(
@@ -345,7 +737,7 @@ class _SpadesTableScreenState extends State<SpadesTableScreen> {
         border: Border.all(color: color.withValues(alpha: 0.5)),
       ),
       child: Text(
-        '$label ${g.scores[t]} · bags ${g.bags[t]}',
+        '$label ${m.scores[t]} · bags ${m.bags[t]}',
         style: TextStyle(
           fontSize: 13,
           fontWeight: FontWeight.bold,
@@ -353,7 +745,7 @@ class _SpadesTableScreenState extends State<SpadesTableScreen> {
         ),
       ),
     );
-    final broken = g.isSpadesBroken;
+    final broken = m.spadesBroken;
     return Container(
       color: _panel,
       width: double.infinity,
@@ -364,8 +756,8 @@ class _SpadesTableScreenState extends State<SpadesTableScreen> {
         crossAxisAlignment: WrapCrossAlignment.center,
         alignment: WrapAlignment.center,
         children: [
-          team('Us', 0, _teal),
-          team('Them', 1, Colors.orangeAccent),
+          team('Us', m.myTeam, _teal),
+          team('Them', 1 - m.myTeam, Colors.orangeAccent),
           Container(
             key: const ValueKey('spades-broken'),
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
@@ -385,7 +777,7 @@ class _SpadesTableScreenState extends State<SpadesTableScreen> {
             ),
           ),
           Text(
-            'Hand ${g.handNumber} · to ${g.rules.winningScore}',
+            'Hand ${m.handNumber} · to ${m.rules.winningScore}',
             style: const TextStyle(fontSize: 12, color: Colors.grey),
           ),
         ],
@@ -393,11 +785,22 @@ class _SpadesTableScreenState extends State<SpadesTableScreen> {
     );
   }
 
+  /// Where a seat sits on screen: 0 bottom (you), 1 left, 2 top, 3 right.
+  int _pos(_TableModel m, int seat) => (seat - m.mySeat + 4) % 4;
+
   /// The felt: four seat badges around the edge, the trick in the middle.
-  Widget _buildFelt(sp.SpadesSession s) {
-    final g = s.game;
-    final trick = _shownTrick ?? g.currentTrick;
-    final plays = {for (final p in trick?.plays ?? <sp.TrickPlay>[]) p.seat: p};
+  Widget _buildFelt(_TableModel m) {
+    final trick = _shownTrick ?? m.trick;
+    final plays = {
+      for (final p in trick?.plays ?? const <sp.TrickPlay>[]) p.seat: p,
+    };
+    const spots = [
+      Alignment.bottomCenter,
+      Alignment.centerLeft,
+      Alignment.topCenter,
+      Alignment.centerRight,
+    ];
+    int seatAt(int pos) => (m.mySeat + pos) % 4;
     return Container(
       margin: const EdgeInsets.fromLTRB(8, 8, 8, 4),
       decoration: BoxDecoration(
@@ -415,10 +818,8 @@ class _SpadesTableScreenState extends State<SpadesTableScreen> {
           final h = w * 1.4;
           return Stack(
             children: [
-              Align(alignment: Alignment.topCenter, child: _seatBadge(s, 2)),
-              Align(alignment: Alignment.centerLeft, child: _seatBadge(s, 1)),
-              Align(alignment: Alignment.centerRight, child: _seatBadge(s, 3)),
-              Align(alignment: Alignment.bottomCenter, child: _seatBadge(s, 0)),
+              for (var pos = 0; pos < 4; pos++)
+                Align(alignment: spots[pos], child: _seatBadge(m, seatAt(pos))),
               Center(
                 child: SizedBox(
                   width: w * 3.2,
@@ -427,12 +828,7 @@ class _SpadesTableScreenState extends State<SpadesTableScreen> {
                     children: [
                       for (final seat in plays.keys)
                         Align(
-                          alignment: const [
-                            Alignment.bottomCenter,
-                            Alignment.centerLeft,
-                            Alignment.topCenter,
-                            Alignment.centerRight,
-                          ][seat],
+                          alignment: spots[_pos(m, seat)],
                           child: _PlayingCard(
                             key: ValueKey('trick-$seat'),
                             card: plays[seat]!.card,
@@ -454,24 +850,21 @@ class _SpadesTableScreenState extends State<SpadesTableScreen> {
     );
   }
 
-  Widget _seatBadge(sp.SpadesSession s, int seat) {
-    final g = s.game;
-    final onTurn = !_paused && g.currentTurn == seat;
-    final bid = g.bids[seat];
+  Widget _seatBadge(_TableModel m, int seat) {
+    final onTurn = !_paused && m.turn == seat;
+    final bid = m.bids[seat];
     final bidText = bid == null
-        ? (onTurn && g.phase == sp.SpadesPhase.bidding ? 'bidding…' : 'Bid –')
-        : (g.rules.isNil(bid) ? 'Nil' : 'Bid $bid');
-    final won = g.phase == sp.SpadesPhase.bidding
+        ? (onTurn && m.phase == sp.SpadesPhase.bidding ? 'bidding…' : 'Bid –')
+        : (m.rules.isNil(bid) ? 'Nil' : 'Bid $bid');
+    final won = m.phase == sp.SpadesPhase.bidding
         ? ''
-        : ' · Won ${g.tricksTaken[seat]}';
-    final dealer = g.dealer == seat ? ' (D)' : '';
+        : ' · Won ${m.tricks[seat]}';
+    final dealer = m.dealer == seat ? ' (D)' : '';
     String line2 = '$bidText$won';
-    if (seat == sp.SpadesSession.humanSeat &&
-        onTurn &&
-        g.phase == sp.SpadesPhase.playing) {
+    if (seat == m.mySeat && onTurn && m.phase == sp.SpadesPhase.playing) {
       line2 = 'Your turn — tap a card';
     }
-    final teamColor = sp.SpadesGame.teamOf(seat) == 0
+    final teamColor = sp.SpadesGame.teamOf(seat) == m.myTeam
         ? _teal
         : Colors.orangeAccent;
     return Container(
@@ -491,7 +884,7 @@ class _SpadesTableScreenState extends State<SpadesTableScreen> {
         mainAxisSize: MainAxisSize.min,
         children: [
           Text(
-            '${sp.seatName(seat)}$dealer',
+            '${m.nameOf(seat)}$dealer',
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: TextStyle(
@@ -516,14 +909,10 @@ class _SpadesTableScreenState extends State<SpadesTableScreen> {
 
   /// Your hand: big tap targets first, fan second. Cards never overlap, so
   /// each one is a full card to tap (at least ~46 x 64 logical pixels).
-  Widget _buildHand(sp.SpadesSession s, bool landscape) {
-    final g = s.game;
-    final cards = g.hand(sp.SpadesSession.humanSeat);
-    final myPlay =
-        !_paused && g.phase == sp.SpadesPhase.playing && s.isHumanTurn;
-    final legal = myPlay
-        ? g.legalPlays(sp.SpadesSession.humanSeat).toSet()
-        : const <sp.Card>{};
+  Widget _buildHand(_TableModel m, bool landscape) {
+    final cards = m.hand;
+    final myPlay = !_paused && m.phase == sp.SpadesPhase.playing && m.myTurn;
+    final legal = myPlay ? m.legal.toSet() : const <sp.Card>{};
     if (cards.isEmpty) return const SizedBox(height: 8);
     return LayoutBuilder(
       builder: (context, c) {
@@ -611,13 +1000,12 @@ class _SpadesTableScreenState extends State<SpadesTableScreen> {
     );
   }
 
-  Widget _buildBidPanel(sp.SpadesSession s) {
-    final g = s.game;
-    final hint = s.suggestedBid();
+  Widget _buildBidPanel(_TableModel m) {
+    final hint = m.hint;
     final others = [
-      for (var seat = 1; seat < 4; seat++)
-        if (g.bids[seat] != null)
-          '${sp.seatName(seat)} ${g.rules.isNil(g.bids[seat]!) ? 'Nil' : g.bids[seat]}',
+      for (var seat = 0; seat < 4; seat++)
+        if (seat != m.mySeat && m.bids[seat] != null)
+          '${m.nameOf(seat)} ${m.rules.isNil(m.bids[seat]!) ? 'Nil' : m.bids[seat]}',
     ];
     return Container(
       margin: const EdgeInsets.fromLTRB(8, 8, 8, 4),
@@ -658,8 +1046,8 @@ class _SpadesTableScreenState extends State<SpadesTableScreen> {
                   runSpacing: 8,
                   alignment: WrapAlignment.center,
                   children: [
-                    for (var n = g.rules.minBid; n <= g.rules.maxBid; n++)
-                      if (g.rules.isLegalBid(n))
+                    for (var n = m.rules.minBid; n <= m.rules.maxBid; n++)
+                      if (m.rules.isLegalBid(n))
                         SizedBox(
                           width: 56,
                           height: 52,
@@ -698,11 +1086,16 @@ class _SpadesTableScreenState extends State<SpadesTableScreen> {
   }
 
   /// Hand-over breakdown, or the game-over screen.
-  Widget _buildSummary(sp.SpadesSession s) {
-    final g = s.game;
-    final r = g.lastHandResult;
-    final over = g.phase == sp.SpadesPhase.gameOver;
-    final weWon = g.winningTeam == 0;
+  Widget _buildSummary(_TableModel m) {
+    final r = m.lastHand;
+    final over = m.phase == sp.SpadesPhase.gameOver;
+    final weWon = m.winningTeam == m.myTeam;
+    final me = m.mySeat;
+    final partner = sp.SpadesGame.partnerOf(me);
+    final left = sp.SpadesGame.leftOf(me);
+    final right = sp.SpadesGame.partnerOf(left);
+    final us = m.myTeam;
+    final online = _isOnline;
     return Container(
       color: Colors.black.withValues(alpha: 0.75),
       alignment: Alignment.center,
@@ -723,7 +1116,9 @@ class _SpadesTableScreenState extends State<SpadesTableScreen> {
                 children: [
                   if (over) ...[
                     Text(
-                      weWon ? 'You and Partner win!' : 'West and East win',
+                      weWon
+                          ? 'You and ${m.nameOf(partner)} win!'
+                          : '${m.nameOf(left)} and ${m.nameOf(right)} win',
                       key: const ValueKey('game-over'),
                       textAlign: TextAlign.center,
                       style: TextStyle(
@@ -734,7 +1129,7 @@ class _SpadesTableScreenState extends State<SpadesTableScreen> {
                     ),
                     const SizedBox(height: 6),
                     Text(
-                      'Final score: Us ${g.scores[0]} · Them ${g.scores[1]}',
+                      'Final score: Us ${m.scores[us]} · Them ${m.scores[1 - us]}',
                       textAlign: TextAlign.center,
                       style: const TextStyle(fontSize: 15),
                     ),
@@ -751,11 +1146,11 @@ class _SpadesTableScreenState extends State<SpadesTableScreen> {
                     ),
                     const SizedBox(height: 10),
                     for (final t in r.teams) ...[
-                      _teamBlock(t, r, g.rules),
+                      _teamBlock(m, t, r),
                       const SizedBox(height: 10),
                     ],
                     Text(
-                      'Score: Us ${r.scoresAfter[0]} · Them ${r.scoresAfter[1]}',
+                      'Score: Us ${r.scoresAfter[us]} · Them ${r.scoresAfter[1 - us]}',
                       style: const TextStyle(
                         fontSize: 15,
                         fontWeight: FontWeight.bold,
@@ -763,17 +1158,38 @@ class _SpadesTableScreenState extends State<SpadesTableScreen> {
                     ),
                     const SizedBox(height: 16),
                   ],
-                  SizedBox(
-                    height: 52,
-                    child: FilledButton.icon(
-                      onPressed: over ? _newGame : _onNextHand,
-                      icon: Icon(over ? Icons.refresh : Icons.arrow_forward),
-                      label: Text(
-                        over ? 'New game' : 'Next hand',
-                        style: const TextStyle(fontSize: 17),
+                  if (online && !over)
+                    const Text(
+                      'The next hand is dealt in a moment…',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(fontSize: 14, color: Colors.white70),
+                    )
+                  else
+                    SizedBox(
+                      height: 52,
+                      child: FilledButton.icon(
+                        onPressed: online
+                            ? () => Navigator.of(context).pop()
+                            : over
+                            ? _newGame
+                            : _onNextHand,
+                        icon: Icon(
+                          online
+                              ? Icons.arrow_back
+                              : over
+                              ? Icons.refresh
+                              : Icons.arrow_forward,
+                        ),
+                        label: Text(
+                          online
+                              ? 'Back to the Lounge'
+                              : over
+                              ? 'New game'
+                              : 'Next hand',
+                          style: const TextStyle(fontSize: 17),
+                        ),
                       ),
                     ),
-                  ),
                 ],
               ),
             ),
@@ -783,11 +1199,15 @@ class _SpadesTableScreenState extends State<SpadesTableScreen> {
     );
   }
 
-  Widget _teamBlock(sp.TeamHandScore t, sp.HandResult r, sp.SpadesRules rules) {
+  Widget _teamBlock(_TableModel m, sp.TeamHandScore t, sp.HandResult r) {
     final a = t.team, b = t.team + 2;
-    final color = t.team == 0 ? _teal : Colors.orangeAccent;
+    final color = t.team == m.myTeam ? _teal : Colors.orangeAccent;
+    final rules = m.rules;
     String bidOf(int seat) =>
         rules.isNil(r.bids[seat]) ? 'Nil' : '${r.bids[seat]}';
+    // Your own seat first in your team's line ("You & Partner").
+    final first = b == m.mySeat ? b : a;
+    final second = first == a ? b : a;
     return Container(
       padding: const EdgeInsets.all(10),
       decoration: BoxDecoration(
@@ -798,7 +1218,7 @@ class _SpadesTableScreenState extends State<SpadesTableScreen> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            t.team == 0 ? 'You & Partner' : 'West & East',
+            '${m.nameOf(first)} & ${m.nameOf(second)}',
             style: TextStyle(
               fontWeight: FontWeight.bold,
               color: color,
@@ -807,17 +1227,92 @@ class _SpadesTableScreenState extends State<SpadesTableScreen> {
           ),
           const SizedBox(height: 2),
           Text(
-            '${sp.seatName(a)} bid ${bidOf(a)}, won ${r.tricks[a]} · '
-            '${sp.seatName(b)} bid ${bidOf(b)}, won ${r.tricks[b]}',
+            '${m.nameOf(a)} bid ${bidOf(a)}, won ${r.tricks[a]} · '
+            '${m.nameOf(b)} bid ${bidOf(b)}, won ${r.tricks[b]}',
             style: const TextStyle(fontSize: 13, color: Colors.white70),
           ),
           const SizedBox(height: 4),
-          for (final line in sp.describeTeamHand(t, r.bids, r.tricks, rules))
+          for (final line in sp.describeTeamHand(
+            t,
+            r.bids,
+            r.tricks,
+            rules,
+            nameOf: m.nameOf,
+          ))
             Text(line, style: const TextStyle(fontSize: 14, height: 1.4)),
         ],
       ),
     );
   }
+}
+
+/// A connection dot with words (never bare text): green when connected,
+/// amber while connecting, red when the link is down.
+class SpadesConnectionDot extends StatelessWidget {
+  const SpadesConnectionDot({
+    super.key,
+    required this.color,
+    required this.words,
+  });
+
+  /// The dot for a table seat: the host phone, or a guest's link.
+  factory SpadesConnectionDot.forClient(SpadesTableClient c, {Key? key}) {
+    if (c.isHost) {
+      final ended = c.status == SpadesTableStatus.ended;
+      return SpadesConnectionDot(
+        key: key,
+        color: ended ? Colors.grey : Colors.greenAccent,
+        words: ended ? 'Table closed' : 'Hosting on this Wi-Fi',
+      );
+    }
+    final link = c is SpadesTableGuest
+        ? c.linkStatus
+        : SpadesLinkStatus.connected;
+    return SpadesConnectionDot(
+      key: key,
+      color: switch (link) {
+        SpadesLinkStatus.connected => Colors.greenAccent,
+        SpadesLinkStatus.connecting ||
+        SpadesLinkStatus.reconnecting => Colors.amber,
+        SpadesLinkStatus.offline => Colors.redAccent,
+      },
+      words: spadesLinkWords(link),
+    );
+  }
+
+  final Color color;
+  final String words;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          width: 10,
+          height: 10,
+          decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+        ),
+        const SizedBox(width: 6),
+        Flexible(
+          child: Text(
+            words,
+            key: const ValueKey('connection-words'),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(color: color, fontSize: 12),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// A plain-words message for an error a join or rejoin threw.
+String _plainError(Object e) {
+  final s = e.toString();
+  const prefix = 'SpadesNetError: ';
+  return s.startsWith(prefix) ? s.substring(prefix.length) : s;
 }
 
 String _rankLabel(int rank) =>
