@@ -92,3 +92,11 @@ After every move the screen writes `SpadesSession.encode()` (`{"v":1,"seed":…,
 **Security (flag for security review before any public or party use):**
 1. v1 LAN frames are plaintext. Anyone on the same network can read them. v1 LAN play is not private and not encrypted.
 2. The 6-digit join code is derived from sha256(tableId). It is a public-by-design convenience code, not a secret and not access control.
+
+### Lounge screens and the LAN table list (v5.9.0)
+
+- The Spades Lounge sheet adds **Host a table**, **Join a table** and **Tables on this Wi-Fi** under Play Spades.
+- **Host:** name, "Ask for the code" (private table) and an optional 45 s turn timer, then Open the table. The lobby shows a QR, the code and the IP:port, the four seats (Team A = seats 1 & 3, Team B = seats 2 & 4 on screen) with Move buttons, and Start (bots take the open seats).
+- **Join:** scan the host's QR (host key pinned) or type the 6-digit code and the address. A guest waits in a lobby where it can pick an open seat until the host starts.
+- **Tables on this Wi-Fi:** the host announces a signed listing on UDP 5079 every 2 s (`SpadesLanAnnouncer`); the list (`SpadesLanBrowser`) keeps listings whose host signature checks out, forgets a table 8 s after it last heard it, and pins the host key on Join. LAN only; some Wi-Fi networks (guest Wi-Fi, AP isolation) or phones filter broadcasts, so the QR and code still work there.
+- **Online table:** the same table screen, drawn from the host's state for your seat (you at the bottom, your partner at the top), with a connection dot and words, "Waiting for …", and Leave. Nothing is saved; an online game is not resumed after an app restart.

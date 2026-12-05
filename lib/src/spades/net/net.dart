@@ -10,6 +10,7 @@ export 'client.dart';
 export 'guest.dart';
 export 'host.dart';
 export 'identity.dart';
+export 'lan_discovery.dart';
 export 'lan_transport.dart';
 export 'lobby.dart';
 export 'protocol.dart';

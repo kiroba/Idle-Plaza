@@ -1,7 +1,7 @@
 name: idle_plaza
 description: "Idle Plaza for The Omniverse"
 publish_to: 'none'
-version: 5.8.0+580
+version: 5.9.0+590
 
 environment:
   sdk: '>=3.0.0 <4.0.0'
@@ -24,6 +24,9 @@ dependencies:
   crypto: ^3.0.3
   sqflite: ^2.3.0
   path: ^1.9.0
+  # Spades LAN tables: the host shows a QR, a guest scans it.
+  qr_flutter: ^4.1.0
+  mobile_scanner: ^7.0.0
 
 dev_dependencies:
   flutter_test:

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:omni_core_ui/omni_core_ui.dart' show OmniOta;
 
 import 'plaza_scene_screen.dart';
+import 'spades_online_screens.dart';
 import 'spades_table_screen.dart';
 import 'src/arcade_scene_image.dart';
 import 'src/arcade_store.dart';
@@ -512,7 +513,38 @@ class _IdlePlazaHomeState extends State<IdlePlazaHome> with WidgetsBindingObserv
           label: const Text('Play Spades', style: TextStyle(fontSize: 16)),
         ),
       ),
+      const SizedBox(height: 16),
+      const Text('Play with friends on the same Wi-Fi',
+          style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
+      const SizedBox(height: 8),
+      _spadesOnlineButton(sheetContext, 'spades-host', Icons.wifi_tethering,
+          'Host a table', const SpadesHostScreen()),
+      _spadesOnlineButton(sheetContext, 'spades-join', Icons.qr_code_scanner,
+          'Join a table', const SpadesJoinScreen()),
+      _spadesOnlineButton(sheetContext, 'spades-lan', Icons.wifi_find,
+          'Tables on this Wi-Fi', const SpadesLanTablesScreen()),
     ];
+  }
+
+  Widget _spadesOnlineButton(BuildContext sheetContext, String key,
+      IconData icon, String label, Widget screen) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: SizedBox(
+        width: double.infinity,
+        height: 52,
+        child: OutlinedButton.icon(
+          key: ValueKey(key),
+          onPressed: () {
+            Navigator.of(sheetContext).pop();
+            Navigator.of(context)
+                .push(MaterialPageRoute(builder: (_) => screen));
+          },
+          icon: Icon(icon),
+          label: Text(label, style: const TextStyle(fontSize: 16)),
+        ),
+      ),
+    );
   }
 
   /// Play on the Spades cabinet: close the sheet and push the in-app table.
