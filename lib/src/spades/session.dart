@@ -46,8 +46,9 @@ class SpadesSession {
   SpadesSession({
     required this.seed,
     this.firstDealer = 0,
+    this.rules = SpadesRules.standard,
     List<SpadesBot>? bots,
-  }) : game = SpadesGame(seed: seed, firstDealer: firstDealer),
+  }) : game = SpadesGame(rules: rules, seed: seed, firstDealer: firstDealer),
        bots =
            bots ??
            const [_human, HeuristicBot(), HeuristicBot(), HeuristicBot()];
@@ -69,6 +70,10 @@ class SpadesSession {
 
   final int seed;
   final int firstDealer;
+
+  /// House rules for this table. The save format does not carry them, so
+  /// [decode] rebuilds with the standard rules unless told otherwise.
+  final SpadesRules rules;
   final SpadesGame game;
 
   /// The bot for each seat. Seat 0's entry is only used for the bid hint.
@@ -134,7 +139,11 @@ class SpadesSession {
   /// Rebuilds a saved game by replaying its moves on the same deal. Returns
   /// null for no save, a save from another version, or anything that does
   /// not replay cleanly (never a half-built game).
-  static SpadesSession? decode(String? raw, {List<SpadesBot>? bots}) {
+  static SpadesSession? decode(
+    String? raw, {
+    List<SpadesBot>? bots,
+    SpadesRules rules = SpadesRules.standard,
+  }) {
     if (raw == null || raw.isEmpty) return null;
     try {
       final m = jsonDecode(raw);
@@ -142,6 +151,7 @@ class SpadesSession {
       final s = SpadesSession(
         seed: m['seed'] as int,
         firstDealer: m['dealer'] as int,
+        rules: rules,
         bots: bots,
       );
       for (final move in (m['moves'] as List).cast<String>()) {
