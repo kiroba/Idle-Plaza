@@ -8,10 +8,13 @@ library spades_net_client;
 import '../cards.dart';
 import 'lobby.dart';
 import 'table_state.dart';
+import 'table_talk.dart';
 
 enum SpadesTableStatus { lobby, playing, ended }
 
-abstract class SpadesTableClient {
+/// Table talk ([SpadesTalkSource]) is part of every seat: the chat box and
+/// emoji reactions, seen by every player and every spectator.
+abstract class SpadesTableClient implements SpadesTalkSource {
   bool get isHost;
 
   /// This phone's seat (it can change in the lobby).

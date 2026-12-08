@@ -17,6 +17,15 @@
 /// gives the seat back. If the host goes, the game ends for everyone with
 /// [spadesHostLeftText] (no host migration in v1).
 ///
+/// Table talk: seats and spectators send chat lines and emoji reactions;
+/// the host cleans them, rate-limits each sender and relays the same line to
+/// every seat AND every spectator (no private path, by design).
+///
+/// Spectators ([SpadesMsg.watch]) watch from a Plaza screen: they take no
+/// seat, can't join the game from there, and only ever get the public
+/// projection ([SpadesTableState.forSpectator]): never a hand, and not the
+/// deal record after game over either.
+///
 /// The deal seed is a fresh secure random number per table. Guests trust
 /// the host's shuffle during play; the seed and the full move log are sent
 /// only after game over so anyone can replay and check the whole game.
@@ -35,6 +44,7 @@ import 'identity.dart';
 import 'lobby.dart';
 import 'protocol.dart';
 import 'table_state.dart';
+import 'table_talk.dart';
 import 'transport.dart';
 
 class SpadesTableHost {
@@ -53,7 +63,26 @@ class SpadesTableHost {
     this.seed,
     this.firstDealer,
     SpadesBot? bot,
+    this.maxSpectators = spadesMaxSpectators,
+    SpadesRateLimiter? chatLimit,
+    SpadesRateLimiter? reactLimit,
+    int Function()? clock,
   }) : bot = bot ?? const HeuristicBot(),
+       _now = clock ?? (() => DateTime.now().millisecondsSinceEpoch),
+       chatLimit =
+           chatLimit ??
+           SpadesRateLimiter(
+             burst: spadesChatBurst,
+             refill: spadesChatRefill,
+             now: clock,
+           ),
+       reactLimit =
+           reactLimit ??
+           SpadesRateLimiter(
+             burst: spadesReactBurst,
+             refill: spadesReactRefill,
+             now: clock,
+           ),
        tableId = randomSpadesHex(16) {
     _seats = [
       for (var i = 0; i < 4; i++)
@@ -94,6 +123,14 @@ class SpadesTableHost {
   final int? firstDealer;
   final SpadesBot bot;
 
+  /// Most spectators at once.
+  final int maxSpectators;
+
+  /// Per-sender limits for chat lines and for reactions.
+  final SpadesRateLimiter chatLimit;
+  final SpadesRateLimiter reactLimit;
+  final int Function() _now;
+
   final String tableId;
   String get code => spadesTableCode(tableId);
 
@@ -103,6 +140,10 @@ class SpadesTableHost {
   SpadesSession? _session;
   final Map<String, SpadesLink> _links = {}; // seated key -> link
   final Map<String, Timer> _graceTimers = {};
+  final Map<String, _Watcher> _watchers = {}; // spectator key -> link
+  final List<SpadesTalkLine> _talk = [];
+  final _talkOut = StreamController<SpadesTalkLine>.broadcast();
+  int _talkN = 0;
   final _changes = StreamController<void>.broadcast();
   Timer? _pump;
   Timer? _turnTimer;
@@ -121,6 +162,15 @@ class SpadesTableHost {
   /// The live game (host only; tests read it to check projections).
   SpadesSession? get session => _session;
   Stream<void> get changes => _changes.stream;
+
+  /// Recent table talk, oldest first.
+  List<SpadesTalkLine> get talk => List.unmodifiable(_talk);
+
+  /// Each relayed line as it goes out.
+  Stream<SpadesTalkLine> get talkLines => _talkOut.stream;
+
+  /// How many phones are watching from a Plaza screen.
+  int get spectatorCount => _watchers.length;
 
   SpadesLobby get lobby => SpadesLobby(
     tableId: tableId,
@@ -207,6 +257,7 @@ class SpadesTableHost {
 
   void _onLink(SpadesLink link) {
     var joined = false;
+    var watching = false;
     final timer = Timer(joinTimeout, () {
       if (!joined) link.close();
     });
@@ -214,13 +265,143 @@ class SpadesTableHost {
       final m = SpadesMsg.tryDecode(raw);
       if (m == null || _closed) return;
       if (!joined) {
-        if (m.type != SpadesMsg.join) return;
-        joined = _admit(link, m);
+        if (m.type == SpadesMsg.join) {
+          joined = _admit(link, m);
+        } else if (m.type == SpadesMsg.watch) {
+          joined = watching = _admitWatcher(link, m);
+        } else {
+          return;
+        }
         timer.cancel();
         return;
       }
-      _onIntent(link, m);
+      if (watching) {
+        _onWatcherIntent(link, m);
+      } else {
+        _onIntent(link, m);
+      }
     });
+  }
+
+  /// A phone walks up to watch from a Plaza screen: no seat, public view
+  /// only, table talk both ways.
+  bool _admitWatcher(SpadesLink link, SpadesMsg m) {
+    final key = link.peerKey;
+    final d = m.data;
+    final code = d['code'];
+    if (d['table'] != null && d['table'] != tableId) {
+      _reject(link, 'That table is no longer open.');
+      return false;
+    }
+    if (code is String && code.isNotEmpty && code != this.code) {
+      _reject(link, 'Wrong table code.');
+      return false;
+    }
+    if (codeRequired && (code is! String || code.isEmpty)) {
+      _reject(link, 'This table needs its 6-digit code.');
+      return false;
+    }
+    if (key == identity.pubkeyHex) {
+      _reject(link, 'That is the host phone.');
+      return false;
+    }
+    if (lobby.seatOf(key) != null) {
+      _reject(link, 'You have a seat at this table.');
+      return false;
+    }
+    final old = _watchers[key];
+    if (old == null && _watchers.length >= maxSpectators) {
+      _reject(link, 'This table has as many watchers as it takes.');
+      return false;
+    }
+    if (old != null && old.link != link) unawaited(old.link.close());
+    final rawName = d['name'];
+    final name =
+        (rawName is String ? spadesCleanName(rawName) : null) ??
+        'Halo ${shortKey(key)}';
+    _watchers[key] = _Watcher(link, name);
+    link.send(
+      SpadesMsg(SpadesMsg.watching, {
+        'lobby': lobby.toJson(),
+        'history': [for (final l in _talk) l.toJson()],
+        'feat': spadesFeatures,
+      }).encode(),
+    );
+    final s = _session;
+    if (s != null) {
+      link.send(
+        SpadesMsg(SpadesMsg.view, {
+          'state': SpadesTableState.forSpectator(s.game, seq: _seq).toJson(),
+        }).encode(),
+      );
+    }
+    _changed();
+    return true;
+  }
+
+  void _onWatcherIntent(SpadesLink link, SpadesMsg m) {
+    final key = link.peerKey;
+    final w = _watchers[key];
+    if (w == null || w.link != link) return;
+    switch (m.type) {
+      case SpadesMsg.chat:
+      case SpadesMsg.react:
+        final err = _relay(
+          key,
+          null,
+          w.name,
+          m.type == SpadesMsg.chat ? SpadesTalkKind.chat : SpadesTalkKind.react,
+          m.data[m.type == SpadesMsg.chat ? 'text' : 'emoji'],
+        );
+        if (err != null) _nack(link, err, m);
+      case SpadesMsg.leave:
+        _watchers.remove(key);
+        _changed();
+        unawaited(link.close());
+      default:
+        // Watching is read-only: no bids, plays or seats from a screen.
+        _nack(link, 'Spectators can watch and chat, not play.', m);
+    }
+  }
+
+  /// Cleans, rate-limits and relays one line of table talk to every seat
+  /// and every spectator. Null on success, else the reason it was refused.
+  String? _relay(
+    String key,
+    int? seat,
+    String name,
+    SpadesTalkKind kind,
+    Object? raw,
+  ) {
+    if (_closed) return 'The table is closed.';
+    final text = raw is! String
+        ? null
+        : kind == SpadesTalkKind.chat
+        ? spadesCleanChat(raw)
+        : spadesCleanEmoji(raw);
+    if (text == null) {
+      return kind == SpadesTalkKind.chat
+          ? 'Nothing to send.'
+          : 'That is not an emoji.';
+    }
+    final limit = kind == SpadesTalkKind.chat ? chatLimit : reactLimit;
+    if (!limit.allow(key)) return 'Slow down a little.';
+    final line = SpadesTalkLine(
+      n: ++_talkN,
+      kind: kind,
+      seat: seat,
+      name: name,
+      text: text,
+      atMs: _now(),
+    );
+    spadesAddTalk(_talk, line);
+    _sendAll(
+      SpadesMsg(SpadesMsg.talk, {'line': line.toJson()}),
+      spectators: true,
+    );
+    if (!_talkOut.isClosed) _talkOut.add(line);
+    _changed();
+    return null;
   }
 
   void _reject(SpadesLink link, String reason) {
@@ -247,6 +428,11 @@ class SpadesTableHost {
     if (key == identity.pubkeyHex) {
       _reject(link, 'That is the host phone.');
       return false;
+    }
+    // Taking a seat ends watching from a screen on any other link.
+    final watched = _watchers.remove(key);
+    if (watched != null && watched.link != link) {
+      unawaited(watched.link.close());
     }
     final rawName = d['name'];
     final name = rawName is String && rawName.trim().isNotEmpty
@@ -289,6 +475,8 @@ class SpadesTableHost {
       SpadesMsg(SpadesMsg.welcome, {
         'seat': seat,
         'lobby': lobby.toJson(),
+        'history': [for (final l in _talk) l.toJson()],
+        'feat': spadesFeatures,
       }).encode(),
     );
     _broadcastLobby();
@@ -298,6 +486,11 @@ class SpadesTableHost {
 
   void _onDrop(SpadesLink link) {
     final key = link.peerKey;
+    if (_watchers[key]?.link == link) {
+      _watchers.remove(key);
+      _changed();
+      return;
+    }
     if (_links[key] != link || _closed) return;
     _links.remove(key);
     final seat = lobby.seatOf(key);
@@ -361,6 +554,17 @@ class SpadesTableHost {
           _afterMove();
         }
         unawaited(link.close());
+      case SpadesMsg.chat:
+      case SpadesMsg.react:
+        final chat = m.type == SpadesMsg.chat;
+        final err = _relay(
+          key,
+          seat,
+          _seats[seat].name.isEmpty ? 'Seat ${seat + 1}' : _seats[seat].name,
+          chat ? SpadesTalkKind.chat : SpadesTalkKind.react,
+          m.data[chat ? 'text' : 'emoji'],
+        );
+        if (err != null) _nack(link, err, m);
     }
   }
 
@@ -473,6 +677,11 @@ class SpadesTableHost {
         'rules': rulesToJson(s.rules),
       }),
     );
+    // Spectators get the result but never the deal record (it would show
+    // every hand that was dealt).
+    _sendSpectators(
+      SpadesMsg(SpadesMsg.end, {'reason': _endedReason, 'over': true}),
+    );
     for (final t in _graceTimers.values) {
       t.cancel();
     }
@@ -482,15 +691,33 @@ class SpadesTableHost {
 
   // ---- Broadcasting ------------------------------------------------------
 
-  void _sendAll(SpadesMsg m) {
+  /// Sends [m] to every seated guest, and with [spectators] to every
+  /// spectator too.
+  void _sendAll(SpadesMsg m, {bool spectators = false}) {
     final frame = m.encode();
     for (final l in _links.values) {
       l.send(frame);
     }
+    if (spectators) {
+      for (final w in _watchers.values) {
+        w.link.send(frame);
+      }
+    }
+  }
+
+  void _sendSpectators(SpadesMsg m) {
+    if (_watchers.isEmpty) return;
+    final frame = m.encode();
+    for (final w in _watchers.values) {
+      w.link.send(frame);
+    }
   }
 
   void _broadcastLobby() {
-    _sendAll(SpadesMsg(SpadesMsg.lobby, {'lobby': lobby.toJson()}));
+    _sendAll(
+      SpadesMsg(SpadesMsg.lobby, {'lobby': lobby.toJson()}),
+      spectators: true,
+    );
     _changed();
   }
 
@@ -511,6 +738,12 @@ class SpadesTableHost {
         }).encode(),
       );
     }
+    // Spectators: one public projection for all of them, never a hand.
+    _sendSpectators(
+      SpadesMsg(SpadesMsg.view, {
+        'state': SpadesTableState.forSpectator(s.game, seq: _seq).toJson(),
+      }),
+    );
     _changed();
   }
 
@@ -524,7 +757,10 @@ class SpadesTableHost {
     if (_closed) return;
     if (_endedReason == null || !(_session?.phase == SpadesPhase.gameOver)) {
       _endedReason = reason;
-      _sendAll(SpadesMsg(SpadesMsg.end, {'reason': reason, 'over': false}));
+      _sendAll(
+        SpadesMsg(SpadesMsg.end, {'reason': reason, 'over': false}),
+        spectators: true,
+      );
     }
     _closed = true;
     _pump?.cancel();
@@ -533,15 +769,23 @@ class SpadesTableHost {
       t.cancel();
     }
     _graceTimers.clear();
-    final links = [..._links.values];
+    final links = [..._links.values, for (final w in _watchers.values) w.link];
     _links.clear();
+    _watchers.clear();
     for (final l in links) {
       await l.close();
     }
     await _listener?.close();
     _changed();
     await _changes.close();
+    await _talkOut.close();
   }
+}
+
+class _Watcher {
+  _Watcher(this.link, this.name);
+  final SpadesLink link;
+  final String name;
 }
 
 /// The host phone's own seat as a [SpadesTableClient].
@@ -603,6 +847,32 @@ class _HostSeatClient implements SpadesTableClient {
 
   @override
   void requestSeat(int to) => h.moveSeat(seat, to);
+
+  @override
+  List<SpadesTalkLine> get talk => h.talk;
+
+  @override
+  Stream<SpadesTalkLine> get talkLines => h.talkLines;
+
+  @override
+  void say(String text) => _talk(SpadesTalkKind.chat, text);
+
+  @override
+  void react(String emoji) => _talk(SpadesTalkKind.react, emoji);
+
+  void _talk(SpadesTalkKind kind, String raw) {
+    final err = h._relay(
+      h.identity.pubkeyHex,
+      seat,
+      h.identity.name,
+      kind,
+      raw,
+    );
+    if (err != null) {
+      h._localError = err;
+      h._changed();
+    }
+  }
 
   @override
   Future<void> leave() => h.close();

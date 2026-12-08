@@ -23,6 +23,7 @@ import 'identity.dart';
 import 'lobby.dart';
 import 'protocol.dart';
 import 'table_state.dart';
+import 'table_talk.dart';
 import 'transport.dart';
 
 /// The guest's link to the host, for the connection dot.
@@ -84,6 +85,8 @@ class SpadesTableGuest implements SpadesTableClient {
   int _nextId = 1;
   Completer<void>? _welcome;
   final _changes = StreamController<void>.broadcast();
+  final List<SpadesTalkLine> _talk = [];
+  final _talkOut = StreamController<SpadesTalkLine>.broadcast();
 
   @override
   bool get isHost => false;
@@ -119,6 +122,12 @@ class SpadesTableGuest implements SpadesTableClient {
 
   @override
   Stream<void> get changes => _changes.stream;
+
+  @override
+  List<SpadesTalkLine> get talk => List.unmodifiable(_talk);
+
+  @override
+  Stream<SpadesTalkLine> get talkLines => _talkOut.stream;
 
   /// The finished game as `SpadesSession.encode()` text (deal seed + every
   /// move). Only ever set after game over.
@@ -201,6 +210,7 @@ class SpadesTableGuest implements SpadesTableClient {
         if (s is int && l != null) {
           _seat = s;
           _lobby = l;
+          _takeHistory(m.data['history']);
           if (l.started && _status == SpadesTableStatus.lobby) {
             _status = SpadesTableStatus.playing;
           }
@@ -235,6 +245,14 @@ class SpadesTableGuest implements SpadesTableClient {
           }
           _changed();
         }
+      case SpadesMsg.talk:
+        final line = SpadesTalkLine.fromJson(m.data['line']);
+        if (line != null) {
+          final dup = _talk.any((l) => l.n == line.n);
+          spadesAddTalk(_talk, line);
+          if (!dup && !_talkOut.isClosed) _talkOut.add(line);
+          _changed();
+        }
       case SpadesMsg.nack:
         _lastError = '${m.data['reason'] ?? 'That move was refused.'}';
         _changed();
@@ -254,6 +272,14 @@ class SpadesTableGuest implements SpadesTableClient {
           }
         }
         _changed();
+    }
+  }
+
+  void _takeHistory(Object? raw) {
+    if (raw is! List) return;
+    for (final r in raw) {
+      final line = SpadesTalkLine.fromJson(r);
+      if (line != null) spadesAddTalk(_talk, line);
     }
   }
 
@@ -310,6 +336,18 @@ class SpadesTableGuest implements SpadesTableClient {
   void requestSeat(int seat) => _send(SpadesMsg.seat, {'seat': seat});
 
   @override
+  void say(String text) {
+    final t = spadesCleanChat(text);
+    if (t != null) _send(SpadesMsg.chat, {'text': t});
+  }
+
+  @override
+  void react(String emoji) {
+    final e = spadesCleanEmoji(emoji);
+    if (e != null) _send(SpadesMsg.react, {'emoji': e});
+  }
+
+  @override
   Future<void> leave() async {
     if (_left) return;
     _left = true;
@@ -332,6 +370,7 @@ class SpadesTableGuest implements SpadesTableClient {
   Future<void> dispose() async {
     await leave();
     await _changes.close();
+    await _talkOut.close();
   }
 
   void _changed() {

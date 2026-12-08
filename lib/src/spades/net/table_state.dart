@@ -108,6 +108,40 @@ class SpadesTableState {
 
   bool get myTurn => turn == seat;
 
+  /// A spectator's view ([SpadesTableState.forSpectator]): no seat, no hand.
+  bool get isSpectatorView => seat < 0;
+
+  /// The table as a SPECTATOR may see it (someone watching from a Plaza
+  /// screen): every public fact and nobody's hand. [seat] is -1, [hand]
+  /// and [legal] are empty and there is no bid hint.
+  factory SpadesTableState.forSpectator(SpadesGame game, {required int seq}) {
+    final completed = game.completedTricks;
+    return SpadesTableState(
+      seq: seq,
+      seat: -1,
+      rules: game.rules,
+      phase: game.phase,
+      handNumber: game.handNumber,
+      dealer: game.dealer,
+      turn: game.currentTurn,
+      bids: game.bids,
+      tricksTaken: game.tricksTaken,
+      handSizes: [for (var s = 0; s < 4; s++) game.hand(s).length],
+      spadesBroken: game.isSpadesBroken,
+      trick: game.currentTrick == null
+          ? null
+          : SpadesTrickView.of(game.currentTrick!),
+      lastTrick: completed.isEmpty ? null : SpadesTrickView.of(completed.last),
+      scores: game.scores,
+      bags: game.bags,
+      lastHand: game.lastHandResult,
+      winningTeam: game.winningTeam,
+      hand: const [],
+      legal: const [],
+      hint: null,
+    );
+  }
+
   /// Builds [seat]'s view of [game]. [hintBot] supplies the bid hint.
   factory SpadesTableState.forSeat(
     SpadesGame game,

@@ -27,7 +27,9 @@ const Color _teal = Color(0xFF03DAC6);
 
 const String _lanNotice =
     'Same Wi-Fi only. Table traffic is not encrypted: anyone on this Wi-Fi '
-    'can read it. The 6-digit code is a convenience, not a password.';
+    'can read it, table chat included. The 6-digit code is a convenience, '
+    'not a password. Anyone on this Wi-Fi can watch a live table from a '
+    'Plaza screen and read its chat.';
 
 /// The player's name and key, kept on this phone like the rest of Idle
 /// Plaza's data.
@@ -262,12 +264,20 @@ class _SpadesHostScreenState extends State<SpadesHostScreen> {
   Future<void> _start() async {
     final host = _host!;
     host.start();
-    await _announcer?.stop();
+    // Keep announcing during play (the listing says "playing", so nobody
+    // can join it) so Plaza screens on this Wi-Fi can find the live game
+    // for spectators. The table screen stops it when it closes.
+    final announcer = _announcer;
+    _announcer = null;
     _handedOff = true;
-    if (!mounted) return;
+    if (!mounted) {
+      await announcer?.stop();
+      return;
+    }
     Navigator.of(context).pushReplacement(
       MaterialPageRoute(
-        builder: (_) => SpadesTableScreen.online(online: host.local),
+        builder: (_) =>
+            SpadesTableScreen.online(online: host.local, announcer: announcer),
       ),
     );
   }

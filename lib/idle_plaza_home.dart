@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:omni_core_ui/omni_core_ui.dart' show OmniOta;
 
 import 'plaza_scene_screen.dart';
+import 'plaza_screens.dart';
 import 'spades_online_screens.dart';
 import 'spades_table_screen.dart';
 import 'src/arcade_scene_image.dart';
@@ -28,6 +29,13 @@ import 'src/spades/session.dart' show SpadesSaveSlot;
 /// Play button opens it — and 9x9 second, in design. Spades (cabinet 04)
 /// plays in-app: its Play button pushes the table. Not built yet: other
 /// skills and syncing progress to Omni Node.
+///
+/// Plaza screens (Dec 2026): the big central screen hangs in the Plaza scene
+/// and rotates Info / Live games / Events; the Arcade has screens on its
+/// floor that show games playing uninterrupted, and tapping a table's
+/// screen walks up to it to watch the live game (read-only, with the table
+/// chat). The Plaza here is scene renders, not a walkable 3D world yet, so
+/// walking up is a tap.
 /// ============================================================================
 
 const String _miningKey = 'skill.mining';
@@ -221,7 +229,18 @@ class _IdlePlazaHomeState extends State<IdlePlazaHome> with WidgetsBindingObserv
         _buildSceneCard(
           image: AssetImage(plazaSceneAsset.assetPath),
           title: 'Welcome to Halo Plaza',
-          subtitle: 'Home of every Omniverse game. Skills keep earning while the app is closed.',
+          subtitle: 'Home of every Omniverse game. Skills keep earning while the app is closed. '
+              'The big screen rotates Info, Live games and Events.',
+          // The big central screen hangs in the Plaza scene itself.
+          overlay: Align(
+            alignment: const Alignment(0, -0.82),
+            child: FractionallySizedBox(
+              widthFactor: 0.7,
+              child: PlazaBigScreen(
+                onOpenArcade: () => setState(() => _currentZoneIndex = 1),
+              ),
+            ),
+          ),
         ),
         const SizedBox(height: 20),
         const Text('Plaza Gathering Destinations', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Colors.white)),
@@ -260,6 +279,7 @@ class _IdlePlazaHomeState extends State<IdlePlazaHome> with WidgetsBindingObserv
     required ImageProvider image,
     required String title,
     required String subtitle,
+    Widget? overlay,
   }) {
     return Card(
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
@@ -269,15 +289,21 @@ class _IdlePlazaHomeState extends State<IdlePlazaHome> with WidgetsBindingObserv
         children: [
           AspectRatio(
             aspectRatio: 16 / 10,
-            child: Image(
-              image: image,
-              fit: BoxFit.cover,
-              errorBuilder: (context, error, stackTrace) => Container(
-                color: const Color(0xFF1A1A2E),
-                alignment: Alignment.center,
-                child: const Icon(Icons.broken_image_outlined,
-                    color: Colors.grey, size: 32),
-              ),
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                Image(
+                  image: image,
+                  fit: BoxFit.cover,
+                  errorBuilder: (context, error, stackTrace) => Container(
+                    color: const Color(0xFF1A1A2E),
+                    alignment: Alignment.center,
+                    child: const Icon(Icons.broken_image_outlined,
+                        color: Colors.grey, size: 32),
+                  ),
+                ),
+                if (overlay != null) overlay,
+              ],
             ),
           ),
           Padding(
@@ -318,6 +344,20 @@ class _IdlePlazaHomeState extends State<IdlePlazaHome> with WidgetsBindingObserv
               'Cabinet 01 is the Brawler, nearly complete and actually '
               'here. Cabinet 02 is 9x9, in design. Spades plays right here.',
         ),
+        const SizedBox(height: 20),
+        const Text('Arcade screens',
+            style: TextStyle(
+                fontSize: 16,
+                fontWeight: FontWeight.bold,
+                color: Colors.white)),
+        const SizedBox(height: 4),
+        const Text(
+            'Games play here uninterrupted. Walk up to a table: tap its '
+            'screen to watch the live game and its chat. Watching is '
+            "read-only; you can't take a seat from a screen.",
+            style: TextStyle(fontSize: 12, color: Colors.grey, height: 1.4)),
+        const SizedBox(height: 10),
+        const ArcadeScreens(),
         const SizedBox(height: 20),
         const Text('Cabinets',
             style: TextStyle(

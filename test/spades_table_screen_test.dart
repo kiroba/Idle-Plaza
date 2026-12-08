@@ -61,8 +61,16 @@ void main() {
     expect(find.text('West'), findsOneWidget);
     expect(find.text('Partner'), findsOneWidget);
     expect(find.text('East (D)'), findsOneWidget);
-    expect(find.text('Us 0 · bags 0'), findsOneWidget);
-    expect(find.text('Them 0 · bags 0'), findsOneWidget);
+    expect(find.text('Us  (You + Partner)'), findsOneWidget);
+    expect(find.text('Them  (East + West)'), findsOneWidget);
+    expect(find.byKey(const ValueKey('score-0')), findsOneWidget);
+    expect(find.text('bags 0'), findsNWidgets(2));
+    expect(find.textContaining('Cabinet 04'), findsOneWidget);
+    expect(find.text('Race to 500'), findsOneWidget);
+    // The chat box sits under the table with Emoji and Send.
+    expect(find.byKey(const ValueKey('spades-chat')), findsOneWidget);
+    expect(find.byKey(const ValueKey('spades-emoji')), findsOneWidget);
+    expect(find.byKey(const ValueKey('spades-chat-send')), findsOneWidget);
     expect(find.text('♠ not broken'), findsOneWidget);
     expect(handCards(), findsNWidgets(13));
     // You bid first: the bid sheet is up with Nil..13.
