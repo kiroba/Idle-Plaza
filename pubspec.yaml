@@ -1,7 +1,7 @@
 name: idle_plaza
 description: "Idle Plaza for The Omniverse"
 publish_to: 'none'
-version: 5.9.0+590
+version: 5.10.0+5100
 
 environment:
   sdk: '>=3.0.0 <4.0.0'
@@ -27,6 +27,10 @@ dependencies:
   # Spades LAN tables: the host shows a QR, a guest scans it.
   qr_flutter: ^4.1.0
   mobile_scanner: ^7.0.0
+  # Spades table talk: the FULL emoji picker (approved Dec 7, 2026). Pure
+  # Flutter UI plus a small Android plugin that hides emoji the phone can't
+  # draw; brings shared_preferences for recents.
+  emoji_picker_flutter: ^4.5.4
 
 dev_dependencies:
   flutter_test:

@@ -15,4 +15,6 @@ export 'lan_transport.dart';
 export 'lobby.dart';
 export 'protocol.dart';
 export 'table_state.dart';
+export 'table_talk.dart';
 export 'transport.dart';
+export 'watcher.dart';

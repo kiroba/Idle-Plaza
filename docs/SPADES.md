@@ -100,3 +100,19 @@ After every move the screen writes `SpadesSession.encode()` (`{"v":1,"seed":…,
 - **Join:** scan the host's QR (host key pinned) or type the 6-digit code and the address. A guest waits in a lobby where it can pick an open seat until the host starts.
 - **Tables on this Wi-Fi:** the host announces a signed listing on UDP 5079 every 2 s (`SpadesLanAnnouncer`); the list (`SpadesLanBrowser`) keeps listings whose host signature checks out, forgets a table 8 s after it last heard it, and pins the host key on Join. LAN only; some Wi-Fi networks (guest Wi-Fi, AP isolation) or phones filter broadcasts, so the QR and code still work there.
 - **Online table:** the same table screen, drawn from the host's state for your seat (you at the bottom, your partner at the top), with a connection dot and words, "Waiting for …", and Leave. Nothing is saved; an online game is not resumed after an app restart.
+
+### Table chat, emoji and Plaza spectator screens (v5.10.0)
+
+Approved sketch (Dec 7, 2026). Build as ruled; no audio or video in this slice.
+
+- **Table view.** Score bar on top: Us (You + Partner) and Them (East + West), each with score and bags; Hand N · Cabinet 04 and Race to 500 in the middle. West / Partner / East around the trick, your hand below it, then the chat box: "Chat — visible to players + spectators", with **Emoji ☺**, the text field and **Send**.
+- **Emoji.** The Emoji button opens the full picker (`emoji_picker_flutter`, all categories, skin tones, search). A tapped emoji lands as a reaction at the table: it pops up by the sender's seat (spectators: at the rail) for everyone.
+- **Chat.** One chat per table, visible to every player AND every spectator, for accountability. There is no private, players-only or direct-message path. At a bot table the box is local only (nobody else is there).
+- **Wire (additive, v1 envelope):** guest/spectator -> host `chat {text}`, `react {emoji}`, `watch {table, name, code?}`; host -> everyone `talk {line:{n,k,seat,name,text,at}}`; host -> spectator `watching {lobby, history, feat}` and `view {state}`. `welcome` gains `history` and `feat: ["talk1","watch1"]`. Older apps drop the unknown types and play on.
+- **Host relay rules.** Chat is cleaned to plain text (control and bidi characters out, whitespace collapsed, at most 200 characters); a reaction must be one short emoji. Rate limits per sender: chat 5 at once then 1 every 2 s; reactions 8 at once then 1 per second. Over the limit: `nack "Slow down a little."`. The last 50 lines go to anyone who joins or walks up.
+- **Spectators.** A `watch` link takes no seat, can't bid, play or sit (`nack`), and only gets `view`: the public projection (`SpadesTableState.forSpectator`: scores, bags, bids, tricks, cards on the felt, hand sizes; `hand` and `legal` empty, no hint). After game over a spectator gets the result but not the deal record. Private tables (code required) need the code to watch, so Plaza screens leave them out. Up to 16 spectators per table.
+- **Plaza screens.** The big central screen hangs in the Plaza Hub scene and rotates Info / Live games / Events (events are tables opening, going live and closing on this Wi-Fi). The Arcade has screens on its floor: each live table on this Wi-Fi plays on its own screen uninterrupted (a background spectator link); with none, a screen runs a labelled bot demo. Tapping a table's screen walks up to it: the read-only table with the live game and its chat. The host keeps announcing its listing during play so screens can find the game.
+- **Not built:** the Plaza is not a walkable 3D world in this app yet, so there is no Halo walking to a table; walking up is a tap on the table's screen.
+
+**Security (flag for security review before any public or party use):**
+3. Table chat is plaintext like every v1 frame: anyone on the same Wi-Fi can read it, and anyone on the Wi-Fi can watch an open (no-code) table from a Plaza screen and read its chat.

@@ -2,11 +2,15 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import 'spades_table_talk_ui.dart';
 import 'src/idle_store.dart';
 import 'src/spades/net/client.dart';
 import 'src/spades/net/guest.dart';
+import 'src/spades/net/lan_discovery.dart';
 import 'src/spades/net/lobby.dart';
 import 'src/spades/net/table_state.dart';
+import 'src/spades/net/table_talk.dart';
+import 'src/spades/net/watcher.dart';
 import 'src/spades/spades.dart' as sp;
 
 /// ============================================================================
@@ -24,6 +28,16 @@ import 'src/spades/spades.dart' as sp;
 ///   host sends for this seat and sends taps back as intents. You are
 ///   always drawn at the bottom and your partner at the top. Nothing is
 ///   saved; a connection dot with words says how the link is.
+/// * Watching from a Plaza screen ([SpadesTableScreen.watch]): read-only.
+///   Seat 1 is drawn at the bottom, no hand is ever shown (the host never
+///   sends one to a screen), and there is no way to sit down from here.
+///
+/// Approved layout (Dec 7, 2026 sketch): the score bar on top (Us vs Them,
+/// bags, hand number, race to 500, Cabinet 04), West / Partner / East
+/// around the trick in the middle, your hand below it, and the chat box
+/// under the table ("Chat — visible to players + spectators") with the
+/// Emoji button (full picker; a tapped emoji lands as a reaction at the
+/// table) and Send.
 ///
 /// Like every Idle Plaza screen it has no MaterialApp of its own: the Arcade
 /// pushes it as a route.
@@ -79,6 +93,14 @@ class SpadesTableScreen extends StatefulWidget {
   /// An online table seat (host or guest). Null for a game against bots.
   final SpadesTableClient? online;
 
+  /// Watching from a Plaza screen (read-only). Null otherwise.
+  final SpadesTableWatcher? watcher;
+
+  /// The host phone's LAN listing, kept announcing during play so Plaza
+  /// screens on the same Wi-Fi can find the live game. Stopped when this
+  /// screen closes.
+  final SpadesLanAnnouncer? announcer;
+
   const SpadesTableScreen({
     super.key,
     this.saveSlot,
@@ -86,14 +108,30 @@ class SpadesTableScreen extends StatefulWidget {
     this.firstDealer = 0,
     this.botDelay = const Duration(milliseconds: 600),
     this.trickPause = const Duration(milliseconds: 1100),
-  }) : online = null;
+  }) : online = null,
+       watcher = null,
+       announcer = null;
 
   /// The table for one seat at an online game.
   const SpadesTableScreen.online({
     super.key,
     required SpadesTableClient this.online,
+    this.announcer,
     this.trickPause = const Duration(milliseconds: 1100),
   }) : saveSlot = null,
+       watcher = null,
+       seed = null,
+       firstDealer = 0,
+       botDelay = const Duration(milliseconds: 600);
+
+  /// Watching a live table from a Plaza screen: read-only, no hands.
+  const SpadesTableScreen.watch({
+    super.key,
+    required SpadesTableWatcher this.watcher,
+    this.trickPause = const Duration(milliseconds: 1100),
+  }) : saveSlot = null,
+       online = null,
+       announcer = null,
        seed = null,
        firstDealer = 0,
        botDelay = const Duration(milliseconds: 600);
@@ -131,8 +169,48 @@ abstract class _TableModel {
   int get hint;
   String nameOf(int seat);
 
+  /// A spectator's view: nothing to play, no hand, no "you".
+  bool get readOnly => false;
+
   int get myTeam => sp.SpadesGame.teamOf(mySeat);
-  bool get myTurn => turn == mySeat;
+  bool get myTurn => !readOnly && turn == mySeat;
+
+  /// "Us" / "Them" for a player; "Team A" / "Team B" for a spectator.
+  String teamLabel(int team) => readOnly
+      ? (team == 0 ? 'Team A' : 'Team B')
+      : (team == myTeam ? 'Us' : 'Them');
+
+  /// Who is on [team], in the score bar's words.
+  String teamWho(int team) {
+    if (readOnly) return '${nameOf(team)} + ${nameOf(team + 2)}';
+    return team == myTeam ? 'You + Partner' : 'East + West';
+  }
+}
+
+/// A spectator's view of an online table, as the host sent it to a screen.
+class _WatchModel extends _OnlineModel {
+  _WatchModel(super.st, super.lobby);
+
+  @override
+  bool get readOnly => true;
+  @override
+  int get mySeat => 0;
+  @override
+  int get hint => 1;
+  @override
+  String nameOf(int seat) {
+    final s = lobby.seats[seat];
+    return switch (s.kind) {
+      SpadesSeatKind.human =>
+        s.botStandIn
+            ? '${s.name} (bot)'
+            : s.connected
+            ? s.name
+            : '${s.name} (away)',
+      SpadesSeatKind.bot => 'Bot ${seat + 1}',
+      SpadesSeatKind.open => 'Seat ${seat + 1}',
+    };
+  }
 }
 
 /// A game against bots on this phone.
@@ -252,7 +330,17 @@ class _SpadesTableScreenState extends State<SpadesTableScreen> {
   int? _lastTrickKey;
   int _sentSeq = -1;
 
+  /// Talk for a game against bots (nobody else is at the table).
+  LocalSpadesTalk? _localTalk;
+
   bool get _isOnline => widget.online != null;
+  bool get _isWatch => widget.watcher != null;
+
+  SpadesTalkSource get _talk =>
+      widget.online ?? widget.watcher ?? (_localTalk ??= LocalSpadesTalk());
+
+  SpadesTableState? get _netState =>
+      widget.online?.state ?? widget.watcher?.state;
 
   @override
   void initState() {
@@ -260,6 +348,12 @@ class _SpadesTableScreenState extends State<SpadesTableScreen> {
     final online = widget.online;
     if (online != null) {
       _onlineSub = online.changes.listen((_) => _onOnlineChange());
+      _onOnlineChange();
+      return;
+    }
+    final watcher = widget.watcher;
+    if (watcher != null) {
+      _onlineSub = watcher.changes.listen((_) => _onOnlineChange());
       _onOnlineChange();
       return;
     }
@@ -298,6 +392,9 @@ class _SpadesTableScreenState extends State<SpadesTableScreen> {
   void dispose() {
     _timer?.cancel();
     _onlineSub?.cancel();
+    unawaited(_localTalk?.dispose());
+    unawaited(widget.watcher?.dispose());
+    unawaited(widget.announcer?.stop());
     super.dispose();
   }
 
@@ -306,6 +403,12 @@ class _SpadesTableScreenState extends State<SpadesTableScreen> {
     if (online != null) {
       final st = online.state;
       return st == null ? null : _OnlineModel(st, online.lobby);
+    }
+    final watcher = widget.watcher;
+    if (watcher != null) {
+      final st = watcher.state;
+      final lobby = watcher.lobby;
+      return st == null || lobby == null ? null : _WatchModel(st, lobby);
     }
     final s = _s;
     return s == null ? null : _LocalModel(s);
@@ -316,7 +419,7 @@ class _SpadesTableScreenState extends State<SpadesTableScreen> {
   /// A new state from the host: hold a just-finished trick on the felt for
   /// a moment so everyone sees who won it, then redraw.
   void _onOnlineChange() {
-    final st = widget.online!.state;
+    final st = _netState;
     if (st != null) {
       final key =
           st.handNumber * 100 + st.tricksTaken.fold<int>(0, (a, b) => a + b);
@@ -538,9 +641,22 @@ class _SpadesTableScreenState extends State<SpadesTableScreen> {
         MediaQuery.of(context).orientation == Orientation.landscape;
     final m = _model;
     final online = widget.online;
+    final watcher = widget.watcher;
     final Widget subtitleWidget;
     if (online != null) {
       subtitleWidget = SpadesConnectionDot.forClient(online);
+    } else if (watcher != null) {
+      final ended = watcher.status == SpadesTableStatus.ended;
+      subtitleWidget = SpadesConnectionDot(
+        color: ended
+            ? Colors.grey
+            : watcher.connected
+            ? Colors.greenAccent
+            : Colors.amber,
+        words: ended
+            ? 'Not watching'
+            : 'Watching from a Plaza screen · hands stay hidden',
+      );
     } else {
       final slot = _slot;
       final saved = slot is! IdleStoreSpadesSlot || slot.isPersistent;
@@ -568,17 +684,28 @@ class _SpadesTableScreenState extends State<SpadesTableScreen> {
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text(
-              'Spades Lounge',
+            Text(
+              watcher == null
+                  ? 'Spades Lounge'
+                  : (watcher.lobby?.hostName.isNotEmpty ?? false)
+                  ? "Watching ${watcher.lobby!.hostName}'s table"
+                  : 'Watching a Spades table',
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18),
+              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 18),
             ),
-            if (!landscape || online != null) subtitleWidget,
+            if (!landscape || online != null || watcher != null) subtitleWidget,
           ],
         ),
         actions: [
-          if (online == null)
+          if (watcher != null)
+            IconButton(
+              tooltip: 'Walk away',
+              iconSize: 28,
+              icon: const Icon(Icons.directions_walk),
+              onPressed: () => Navigator.of(context).pop(),
+            )
+          else if (online == null)
             IconButton(
               tooltip: 'New game',
               iconSize: 28,
@@ -598,7 +725,14 @@ class _SpadesTableScreenState extends State<SpadesTableScreen> {
         child: m == null
             ? Center(
                 child: Text(
-                  online == null ? 'Shuffling…' : 'Waiting for the deal…',
+                  watcher != null
+                      ? (watcher.status == SpadesTableStatus.ended
+                            ? (watcher.endedReason ?? 'The table closed.')
+                            : 'Waiting for the deal…')
+                      : online == null
+                      ? 'Shuffling…'
+                      : 'Waiting for the deal…',
+                  textAlign: TextAlign.center,
                 ),
               )
             : _buildTable(m, landscape),
@@ -616,14 +750,23 @@ class _SpadesTableScreenState extends State<SpadesTableScreen> {
 
   Widget _buildTable(_TableModel m, bool landscape) {
     final online = widget.online;
+    final watcher = widget.watcher;
     final showSummary =
         !_paused &&
         (m.phase == sp.SpadesPhase.handOver ||
             m.phase == sp.SpadesPhase.gameOver);
-    final showBids = !_paused && m.phase == sp.SpadesPhase.bidding && m.myTurn;
+    final showBids =
+        !m.readOnly &&
+        !_paused &&
+        m.phase == sp.SpadesPhase.bidding &&
+        m.myTurn;
     final ended =
         online != null &&
         online.status == SpadesTableStatus.ended &&
+        m.phase != sp.SpadesPhase.gameOver;
+    final watchEnded =
+        watcher != null &&
+        watcher.status == SpadesTableStatus.ended &&
         m.phase != sp.SpadesPhase.gameOver;
     return Stack(
       children: [
@@ -631,22 +774,90 @@ class _SpadesTableScreenState extends State<SpadesTableScreen> {
           children: [
             _buildScoreStrip(m),
             if (online != null) _buildOnlineStrip(online),
+            if (watcher != null && watcher.lastError != null)
+              _buildNote(watcher.lastError!, error: true),
             Expanded(
               child: Stack(
                 children: [
                   Positioned.fill(child: _buildFelt(m)),
+                  Positioned.fill(
+                    child: SpadesReactionLayer(
+                      source: _talk,
+                      spotOf: (l) => _reactionSpot(m, l),
+                    ),
+                  ),
                   if (showBids) Positioned.fill(child: _buildBidPanel(m)),
                 ],
               ),
             ),
-            _buildHand(m, landscape),
+            if (m.readOnly)
+              _buildNote(
+                'Spectating · hands stay hidden; cards show as they are played',
+              )
+            else
+              _buildHand(m, landscape),
+            SpadesChatBox(
+              source: _talk,
+              label: online != null || watcher != null
+                  ? spadesChatLabel
+                  : 'Chat — bot table: only you are here',
+              whoOf: (l) => _whoOf(m, l),
+              compact: landscape,
+            ),
           ],
         ),
-        if (showSummary && !ended) Positioned.fill(child: _buildSummary(m)),
+        if (showSummary && !ended && !watchEnded)
+          Positioned.fill(child: _buildSummary(m)),
         if (ended) Positioned.fill(child: _buildEnded(online!)),
+        if (watchEnded)
+          Positioned.fill(
+            child: _buildEndedCard(
+              watcher!.endedReason ?? 'The table closed.',
+              canRejoin: false,
+              back: 'Back to the Arcade',
+            ),
+          ),
       ],
     );
   }
+
+  /// Where a reaction lands: by the sender's seat, or the rail for a
+  /// spectator.
+  Alignment _reactionSpot(_TableModel m, SpadesTalkLine l) {
+    final seat = l.seat;
+    if (seat == null) return const Alignment(0.8, 0.8);
+    return const [
+      Alignment(0, 0.6),
+      Alignment(-0.6, 0),
+      Alignment(0, -0.6),
+      Alignment(0.6, 0),
+    ][_pos(m, seat)];
+  }
+
+  /// How a chat line's sender is shown in the chat box.
+  String _whoOf(_TableModel m, SpadesTalkLine l) {
+    final seat = l.seat;
+    if (seat == null) return '${l.name} (watching)';
+    if (!m.readOnly && seat == m.mySeat) return 'You';
+    return l.name;
+  }
+
+  /// One line of plain words under the score bar or the felt.
+  Widget _buildNote(String text, {bool error = false}) => Container(
+    width: double.infinity,
+    color: _panel,
+    padding: const EdgeInsets.fromLTRB(8, 4, 8, 6),
+    child: Text(
+      text,
+      textAlign: TextAlign.center,
+      maxLines: 2,
+      overflow: TextOverflow.ellipsis,
+      style: TextStyle(
+        fontSize: 13,
+        color: error ? Colors.redAccent : Colors.white70,
+      ),
+    ),
+  );
 
   /// "Waiting for …" and the host's reason for a refused move.
   Widget _buildOnlineStrip(SpadesTableClient c) {
@@ -671,8 +882,17 @@ class _SpadesTableScreenState extends State<SpadesTableScreen> {
     );
   }
 
-  Widget _buildEnded(SpadesTableClient c) {
-    final canRejoin = c is SpadesTableGuest && c.canRejoin;
+  Widget _buildEnded(SpadesTableClient c) => _buildEndedCard(
+    c.endedReason ?? 'The table closed.',
+    canRejoin: c is SpadesTableGuest && c.canRejoin,
+    back: 'Back to the Lounge',
+  );
+
+  Widget _buildEndedCard(
+    String reason, {
+    required bool canRejoin,
+    required String back,
+  }) {
     return Container(
       color: Colors.black.withValues(alpha: 0.75),
       alignment: Alignment.center,
@@ -688,7 +908,7 @@ class _SpadesTableScreenState extends State<SpadesTableScreen> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Text(
-                  c.endedReason ?? 'The table closed.',
+                  reason,
                   key: const ValueKey('table-ended'),
                   textAlign: TextAlign.center,
                   style: const TextStyle(
@@ -715,10 +935,7 @@ class _SpadesTableScreenState extends State<SpadesTableScreen> {
                   height: 52,
                   child: OutlinedButton(
                     onPressed: () => Navigator.of(context).pop(),
-                    child: const Text(
-                      'Back to the Lounge',
-                      style: TextStyle(fontSize: 17),
-                    ),
+                    child: Text(back, style: const TextStyle(fontSize: 17)),
                   ),
                 ),
               ],
@@ -729,57 +946,91 @@ class _SpadesTableScreenState extends State<SpadesTableScreen> {
     );
   }
 
+  /// The score bar from the approved sketch: Us (You + Partner) on the
+  /// left, Them (East + West) on the right, each with score and bags; the
+  /// hand number, Cabinet 04 and the race to 500 in the middle.
   Widget _buildScoreStrip(_TableModel m) {
-    Widget team(String label, int t, Color color) => Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.15),
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: color.withValues(alpha: 0.5)),
-      ),
-      child: Text(
-        '$label ${m.scores[t]} · bags ${m.bags[t]}',
-        style: TextStyle(
-          fontSize: 13,
-          fontWeight: FontWeight.bold,
-          color: color,
+    final left = m.readOnly ? 0 : m.myTeam;
+    final right = 1 - left;
+    Widget team(int t, Color color, CrossAxisAlignment align) => Column(
+      key: ValueKey('score-team-$t'),
+      crossAxisAlignment: align,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(
+          '${m.teamLabel(t)}  (${m.teamWho(t)})',
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            fontSize: 12,
+            color: color,
+            fontWeight: FontWeight.bold,
+          ),
         ),
-      ),
+        Text(
+          '${m.scores[t]}',
+          key: ValueKey('score-$t'),
+          style: TextStyle(
+            fontSize: 22,
+            height: 1.1,
+            fontWeight: FontWeight.bold,
+            color: color,
+          ),
+        ),
+        Text(
+          'bags ${m.bags[t]}',
+          key: ValueKey('bags-$t'),
+          style: const TextStyle(fontSize: 12, color: Colors.white70),
+        ),
+      ],
     );
     final broken = m.spadesBroken;
     return Container(
       color: _panel,
       width: double.infinity,
-      padding: const EdgeInsets.fromLTRB(8, 6, 8, 6),
-      child: Wrap(
-        spacing: 8,
-        runSpacing: 4,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        alignment: WrapAlignment.center,
+      padding: const EdgeInsets.fromLTRB(10, 4, 10, 6),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
         children: [
-          team('Us', m.myTeam, _teal),
-          team('Them', 1 - m.myTeam, Colors.orangeAccent),
-          Container(
-            key: const ValueKey('spades-broken'),
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-            decoration: BoxDecoration(
-              color: broken
-                  ? _accent.withValues(alpha: 0.25)
-                  : Colors.white.withValues(alpha: 0.06),
-              borderRadius: BorderRadius.circular(8),
-            ),
-            child: Text(
-              broken ? '♠ broken' : '♠ not broken',
-              style: TextStyle(
-                fontSize: 13,
-                color: broken ? Colors.white : Colors.grey,
-                fontWeight: broken ? FontWeight.bold : FontWeight.normal,
+          Expanded(child: team(left, _teal, CrossAxisAlignment.start)),
+          Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                'Hand ${m.handNumber} · Cabinet 04',
+                key: const ValueKey('score-hand'),
+                style: const TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.bold,
+                ),
               ),
-            ),
+              Text(
+                'Race to ${m.rules.winningScore}',
+                style: const TextStyle(fontSize: 12, color: Colors.grey),
+              ),
+              const SizedBox(height: 2),
+              Container(
+                key: const ValueKey('spades-broken'),
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                decoration: BoxDecoration(
+                  color: broken
+                      ? _accent.withValues(alpha: 0.25)
+                      : Colors.white.withValues(alpha: 0.06),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Text(
+                  broken ? '♠ broken' : '♠ not broken',
+                  style: TextStyle(
+                    fontSize: 11,
+                    color: broken ? Colors.white : Colors.grey,
+                    fontWeight: broken ? FontWeight.bold : FontWeight.normal,
+                  ),
+                ),
+              ),
+            ],
           ),
-          Text(
-            'Hand ${m.handNumber} · to ${m.rules.winningScore}',
-            style: const TextStyle(fontSize: 12, color: Colors.grey),
+          Expanded(
+            child: team(right, Colors.orangeAccent, CrossAxisAlignment.end),
           ),
         ],
       ),
@@ -862,7 +1113,16 @@ class _SpadesTableScreenState extends State<SpadesTableScreen> {
         : ' · Won ${m.tricks[seat]}';
     final dealer = m.dealer == seat ? ' (D)' : '';
     String line2 = '$bidText$won';
-    if (seat == m.mySeat && onTurn && m.phase == sp.SpadesPhase.playing) {
+    // Online, name the spot too ("West · Ann"); the bot table's names
+    // already are the spots.
+    final pos = _pos(m, seat);
+    final who = m is _OnlineModel && !m.readOnly && pos != 0
+        ? '${const ['You', 'West', 'Partner', 'East'][pos]} · ${m.nameOf(seat)}'
+        : m.nameOf(seat);
+    if (!m.readOnly &&
+        seat == m.mySeat &&
+        onTurn &&
+        m.phase == sp.SpadesPhase.playing) {
       line2 = 'Your turn — tap a card';
     }
     final teamColor = sp.SpadesGame.teamOf(seat) == m.myTeam
@@ -885,7 +1145,7 @@ class _SpadesTableScreenState extends State<SpadesTableScreen> {
         mainAxisSize: MainAxisSize.min,
         children: [
           Text(
-            '${m.nameOf(seat)}$dealer',
+            '$who$dealer',
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: TextStyle(
@@ -1096,7 +1356,8 @@ class _SpadesTableScreenState extends State<SpadesTableScreen> {
     final left = sp.SpadesGame.leftOf(me);
     final right = sp.SpadesGame.partnerOf(left);
     final us = m.myTeam;
-    final online = _isOnline;
+    final online = _isOnline || _isWatch;
+    final backLabel = _isWatch ? 'Back to the Arcade' : 'Back to the Lounge';
     return Container(
       color: Colors.black.withValues(alpha: 0.75),
       alignment: Alignment.center,
@@ -1117,7 +1378,9 @@ class _SpadesTableScreenState extends State<SpadesTableScreen> {
                 children: [
                   if (over) ...[
                     Text(
-                      weWon
+                      m.readOnly
+                          ? '${m.teamWho(m.winningTeam ?? 0)} win'
+                          : weWon
                           ? 'You and ${m.nameOf(partner)} win!'
                           : '${m.nameOf(left)} and ${m.nameOf(right)} win',
                       key: const ValueKey('game-over'),
@@ -1130,7 +1393,8 @@ class _SpadesTableScreenState extends State<SpadesTableScreen> {
                     ),
                     const SizedBox(height: 6),
                     Text(
-                      'Final score: Us ${m.scores[us]} · Them ${m.scores[1 - us]}',
+                      'Final score: ${m.teamLabel(us)} ${m.scores[us]} · '
+                      '${m.teamLabel(1 - us)} ${m.scores[1 - us]}',
                       textAlign: TextAlign.center,
                       style: const TextStyle(fontSize: 15),
                     ),
@@ -1151,7 +1415,8 @@ class _SpadesTableScreenState extends State<SpadesTableScreen> {
                       const SizedBox(height: 10),
                     ],
                     Text(
-                      'Score: Us ${r.scoresAfter[us]} · Them ${r.scoresAfter[1 - us]}',
+                      'Score: ${m.teamLabel(us)} ${r.scoresAfter[us]} · '
+                      '${m.teamLabel(1 - us)} ${r.scoresAfter[1 - us]}',
                       style: const TextStyle(
                         fontSize: 15,
                         fontWeight: FontWeight.bold,
@@ -1183,7 +1448,7 @@ class _SpadesTableScreenState extends State<SpadesTableScreen> {
                         ),
                         label: Text(
                           online
-                              ? 'Back to the Lounge'
+                              ? backLabel
                               : over
                               ? 'New game'
                               : 'Next hand',
