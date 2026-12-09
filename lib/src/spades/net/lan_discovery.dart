@@ -49,7 +49,11 @@ class SpadesLanAnnouncer {
     this.interval = spadesListingInterval,
     this.broadcast = true,
     this.targets = const [],
+    this.bindAddress,
   });
+
+  /// Local address to send from (null: the Wi-Fi address).
+  final InternetAddress? bindAddress;
 
   /// The current signed listing (null to skip a beat, e.g. not open yet).
   final Future<TableListing?> Function() listing;
@@ -70,7 +74,16 @@ class SpadesLanAnnouncer {
 
   Future<void> start() async {
     if (_socket != null) return;
-    final s = await RawDatagramSocket.bind(InternetAddress.anyIPv4, 0);
+    // Send from the Wi-Fi address. Bound to "any", Android routes the
+    // 255.255.255.255 broadcast out of the default network, which is mobile
+    // data when it is on, so nobody on the Wi-Fi heard the table.
+    RawDatagramSocket s;
+    final wifi = bindAddress ?? (broadcast ? await spadesLanIpv4() : null);
+    try {
+      s = await RawDatagramSocket.bind(wifi ?? InternetAddress.anyIPv4, 0);
+    } catch (_) {
+      s = await RawDatagramSocket.bind(InternetAddress.anyIPv4, 0);
+    }
     s.broadcastEnabled = true;
     _socket = s;
     await announceNow();
