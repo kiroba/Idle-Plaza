@@ -7,6 +7,7 @@ import 'package:qr_flutter/qr_flutter.dart';
 
 import 'spades_table_screen.dart';
 import 'src/idle_store.dart';
+import 'src/multicast_lock.dart';
 import 'src/spades/net/net.dart';
 import 'src/spades/rules.dart';
 import 'src/spades_key_store.dart';
@@ -187,6 +188,7 @@ class _SpadesHostScreenState extends State<SpadesHostScreen> {
   @override
   void dispose() {
     _sub?.cancel();
+    if (_announcer != null) unawaited(MulticastLock.release());
     unawaited(_announcer?.stop());
     if (!_handedOff) unawaited(_host?.close());
     _name.dispose();
@@ -211,6 +213,7 @@ class _SpadesHostScreenState extends State<SpadesHostScreen> {
       );
       await host.open();
       final announcer = SpadesLanAnnouncer(host.listing);
+      unawaited(MulticastLock.acquire());
       try {
         await announcer.start();
       } catch (_) {
@@ -908,6 +911,7 @@ class _SpadesLanTablesScreenState extends State<SpadesLanTablesScreen> {
 
   Future<void> _start() async {
     try {
+      unawaited(MulticastLock.acquire());
       await _browser.start();
       _sub = _browser.tables.listen((t) {
         if (mounted) setState(() => _tables = t);
@@ -926,6 +930,7 @@ class _SpadesLanTablesScreenState extends State<SpadesLanTablesScreen> {
   void dispose() {
     _sub?.cancel();
     unawaited(_browser.stop());
+    unawaited(MulticastLock.release());
     super.dispose();
   }
 

@@ -1,7 +1,7 @@
 name: idle_plaza
 description: "Idle Plaza for The Omniverse"
 publish_to: 'none'
-version: 5.10.0+5100
+version: 5.10.1+5101
 
 environment:
   sdk: '>=3.0.0 <4.0.0'

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import 'spades_table_talk_ui.dart';
 import 'src/idle_store.dart';
+import 'src/multicast_lock.dart';
 import 'src/spades/net/client.dart';
 import 'src/spades/net/guest.dart';
 import 'src/spades/net/lan_discovery.dart';
@@ -394,6 +395,7 @@ class _SpadesTableScreenState extends State<SpadesTableScreen> {
     _onlineSub?.cancel();
     unawaited(_localTalk?.dispose());
     unawaited(widget.watcher?.dispose());
+    if (widget.announcer != null) unawaited(MulticastLock.release());
     unawaited(widget.announcer?.stop());
     super.dispose();
   }

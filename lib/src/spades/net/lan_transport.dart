@@ -61,16 +61,62 @@ List<int> _readyBytes(String hostNonce, String guestNonce, String hostPub) =>
       'spades-lan-ready|$spadesLanVersion|$hostNonce|$guestNonce|$hostPub',
     );
 
-/// First non-loopback, non-link-local IPv4 address (the LAN address other
-/// phones can reach), or null when there is none (Wi-Fi off).
+/// Picks the address other phones on the Wi-Fi can reach from the phone's
+/// network interfaces, as (interface name, IPv4 address) pairs. Android lists
+/// the mobile-data interface (rmnet*, ccmni*, ...) beside Wi-Fi (wlan0), and
+/// the first one found used to win, which advertised an address nobody on
+/// the Wi-Fi can reach. Wi-Fi / Ethernet names win, then private ranges;
+/// mobile, VPN and tunnel interfaces come last. Null when none is usable.
+String? pickLanAddress(List<(String, String)> nics) {
+  int? score((String, String) n) {
+    final name = n.$1.toLowerCase();
+    final ip = n.$2;
+    if (ip.startsWith('127.') || ip.startsWith('169.254.')) return null;
+    var sc = 0;
+    final mobileOrTunnel = RegExp(
+      r'^(rmnet|ccmni|pdp|ppp|tun|tap|ipsec|wg|v4-|dummy|clat|p2p|lo)',
+    );
+    if (mobileOrTunnel.hasMatch(name)) {
+      sc -= 100;
+    } else if (RegExp(r'^(wlan|wl|eth|en|ap|swlan|softap)').hasMatch(name)) {
+      sc += 100;
+    }
+    final p = ip.split('.');
+    final a = p.length == 4 ? int.tryParse(p[0]) ?? 0 : 0;
+    final b = p.length == 4 ? int.tryParse(p[1]) ?? 0 : 0;
+    final private =
+        a == 10 || (a == 192 && b == 168) || (a == 172 && b >= 16 && b <= 31);
+    if (private) sc += 10;
+    // Carrier-grade NAT range (mobile data), never the local Wi-Fi.
+    if (a == 100 && b >= 64 && b <= 127) sc -= 50;
+    return sc;
+  }
+
+  String? best;
+  var bestScore = -1 << 30;
+  for (final n in nics) {
+    final sc = score(n);
+    if (sc == null) continue;
+    if (sc > bestScore) {
+      bestScore = sc;
+      best = n.$2;
+    }
+  }
+  return best;
+}
+
+/// The phone's Wi-Fi / LAN IPv4 address (the one other phones can reach),
+/// or null when there is none (Wi-Fi off).
 Future<InternetAddress?> spadesLanIpv4() async {
   try {
     final nics = await NetworkInterface.list(type: InternetAddressType.IPv4);
-    for (final nic in nics) {
-      for (final a in nic.addresses) {
-        if (!a.isLoopback && !a.address.startsWith('169.254.')) return a;
-      }
-    }
+    final pairs = <(String, String)>[
+      for (final nic in nics)
+        for (final a in nic.addresses)
+          if (!a.isLoopback) (nic.name, a.address),
+    ];
+    final pick = pickLanAddress(pairs);
+    if (pick != null) return InternetAddress(pick);
   } catch (_) {}
   return null;
 }
