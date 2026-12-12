@@ -43,6 +43,7 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: 'stable'
+          cache: true
           flutter-version: '3.47.9'
       - name: Build Windows
         # Idle-Plaza only carries Android; add a Windows runner at build time,
