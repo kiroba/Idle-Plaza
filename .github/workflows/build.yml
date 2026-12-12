@@ -35,3 +35,29 @@ jobs:
         with:
           name: idle-plaza-android-arm64
           path: idle-plaza-android-arm64.apk
+  windows:
+    name: Windows x64 (test build, unsigned)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          flutter-version: '3.47.9'
+      - name: Build Windows
+        # Idle-Plaza only carries Android; add a Windows runner at build time,
+        # same as The-Omniverse release.yml.
+        shell: pwsh
+        run: |
+          flutter config --enable-windows-desktop
+          flutter create --platforms=windows --project-name idle_plaza .
+          (Get-Content windows\runner\main.cpp) -replace 'L"idle_plaza"', 'L"Omniverse Idle Plaza"' | Set-Content windows\runner\main.cpp
+          flutter pub get
+          $build = 1000 + ${{ github.run_number }}
+          flutter build windows --release --dart-define=OMNI_APP=idle-plaza-windows --dart-define=OMNI_BUILD=$build
+          if ($LASTEXITCODE -ne 0) { throw "flutter build windows failed ($LASTEXITCODE)" }
+          Compress-Archive -Path build\windows\x64\runner\Release\* -DestinationPath "$env:GITHUB_WORKSPACE\idle-plaza-windows-x64.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: idle-plaza-windows-x64
+          path: idle-plaza-windows-x64.zip
