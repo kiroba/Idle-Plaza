@@ -41,8 +41,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install unzip (flutter-action setup needs it)
-      shell: pwsh
-      run: choco install unzip -y --no-progress
+        shell: pwsh
+        run: choco install unzip -y --no-progress
       - uses: subosito/flutter-action@v2
         with:
           channel: 'stable'
