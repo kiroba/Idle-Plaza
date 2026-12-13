@@ -23,6 +23,9 @@ dependencies:
   cryptography: ^2.7.0
   crypto: ^3.0.3
   sqflite: ^2.3.0
+  # Windows/Linux have no sqflite platform plugin; the FFI factory backs
+  # the same database there (wired in main.dart). Android keeps sqflite.
+  sqflite_common_ffi: ^2.3.4
   path: ^1.9.0
   # Spades LAN tables: the host shows a QR, a guest scans it.
   qr_flutter: ^4.1.0
