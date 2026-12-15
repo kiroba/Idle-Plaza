@@ -104,8 +104,17 @@ void main() {
     });
   });
 
+  // The chip sits below the scene card in a lazy ListView; a tall viewport
+  // builds it without scrolling.
+  void tallViewport(WidgetTester tester) {
+    tester.view.physicalSize = const Size(800, 2400);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+  }
+
   testWidgets('Plaza Hub shows the chip; offline does not block the Plaza',
       (tester) async {
+    tallViewport(tester);
     final node = _node(const HubConnection(HubConnectionState.unreachable));
     await tester.pumpWidget(MaterialApp(home: IdlePlazaHome(omniPlazaNode: node)));
     await tester.pump();
@@ -115,12 +124,14 @@ void main() {
     expect(find.text('Plaza Gathering Destinations'), findsOneWidget);
 
     await tester.tap(find.text('Omni Plaza node not answering'));
-    await tester.pumpAndSettle();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
     expect(find.textContaining('No node answered'), findsOneWidget);
     expect(find.text('Check again'), findsOneWidget);
   });
 
   testWidgets('connected chip shows the version', (tester) async {
+    tallViewport(tester);
     final node = _node(const HubConnection(
       HubConnectionState.connected,
       status: HubStatus(online: true, peers: 1, version: '8.28.0'),
