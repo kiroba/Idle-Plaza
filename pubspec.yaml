@@ -20,6 +20,17 @@ dependencies:
     git:
       url: https://github.com/kiroba/Omni-Core-UI.git
       ref: v0.1.3
+  # Omni Plaza node connection (Slice 1): the pure-Dart core clients
+  # (omni_hub_client / omni_signal_client) at v0.3.0, imported behind the
+  # scenes. The omni_core_ui pin above is the parity batch's to bump; this
+  # package stays valid when that bump lands.
+  omni_core:
+    git:
+      url: https://github.com/kiroba/Omni-Core-UI.git
+      ref: v0.3.0
+      path: packages/omni_core
+  # The Omni Plaza node token, kept in secure storage like Brawler's.
+  flutter_secure_storage: ^9.2.4
   cryptography: ^2.7.0
   crypto: ^3.0.3
   sqflite: ^2.3.0

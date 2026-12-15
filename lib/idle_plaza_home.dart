@@ -13,6 +13,9 @@ import 'src/brawler_launch.dart';
 import 'src/plaza_foundations.dart';
 import 'src/idle_engine.dart';
 import 'src/idle_store.dart';
+import 'src/omni_plaza_node.dart';
+import 'src/omni_plaza_node_chip.dart';
+import 'src/omni_plaza_node_token_store.dart';
 import 'src/spades/session.dart' show SpadesSaveSlot;
 
 /// ============================================================================
@@ -27,8 +30,11 @@ import 'src/spades/session.dart' show SpadesSaveSlot;
 /// first store (ground level, Avenue 1): the Brawler cabinet stands first —
 /// the game itself still runs from its own app build, and its cabinet's
 /// Play button opens it — and 9x9 second, in design. Spades (cabinet 04)
-/// plays in-app: its Play button pushes the table. Not built yet: other
-/// skills and syncing progress to Omni Node.
+/// plays in-app: its Play button pushes the table. The Omni Plaza node
+/// link is Slice 1: a quiet status chip in the Plaza Hub that probes the
+/// node on this phone (connected / running, wrong key / not answering);
+/// the app is whole without a node. Not built yet: other skills, and
+/// node events / OmniMind / identity (Slice 2, after phone proof).
 ///
 /// Plaza screens (Dec 2026): the big central screen hangs in the Plaza scene
 /// and rotates Info / Live games / Events; the Arcade has screens on its
@@ -49,7 +55,12 @@ class IdlePlazaHome extends StatefulWidget {
   /// in-memory slot; the app uses Idle Plaza's store on this phone).
   final SpadesSaveSlot? spadesSaveSlot;
 
-  const IdlePlazaHome({super.key, this.brawlerLauncher, this.spadesSaveSlot});
+  /// Override the Omni Plaza node link (tests inject a fake probe; the app
+  /// probes the node on this phone).
+  final OmniPlazaNode? omniPlazaNode;
+
+  const IdlePlazaHome(
+      {super.key, this.brawlerLauncher, this.spadesSaveSlot, this.omniPlazaNode});
 
   @override
   State<IdlePlazaHome> createState() => _IdlePlazaHomeState();
@@ -59,6 +70,8 @@ class _IdlePlazaHomeState extends State<IdlePlazaHome> with WidgetsBindingObserv
   int _currentZoneIndex = 0; // 0: Plaza Hub, 1: Arcade Lounge, 2: RPG Idle Realm
 
   final IdleStore _store = IdleStore();
+  late final OmniPlazaNode _omniPlazaNode = widget.omniPlazaNode ??
+      OmniPlazaNode(tokenStore: const SecureNodeTokenStore());
   SkillState _mining = SkillState(skill: 'mining');
   bool _loaded = false;
   Timer? _ticker;
@@ -92,6 +105,8 @@ class _IdlePlazaHomeState extends State<IdlePlazaHome> with WidgetsBindingObserv
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (!_loaded) return;
     if (state == AppLifecycleState.resumed) {
+      // The node may have started (or stopped) while we were away.
+      _omniPlazaNode.refresh();
       final away = IdleEngine.claim(_mining, _now());
       setState(() {});
       _save();
@@ -242,6 +257,8 @@ class _IdlePlazaHomeState extends State<IdlePlazaHome> with WidgetsBindingObserv
             ),
           ),
         ),
+        const SizedBox(height: 12),
+        OmniPlazaNodeChip(node: _omniPlazaNode),
         const SizedBox(height: 20),
         const Text('Plaza Gathering Destinations', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Colors.white)),
         const SizedBox(height: 12),
