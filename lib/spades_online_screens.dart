@@ -55,13 +55,22 @@ class SpadesPlayerProfile {
     await _store.write(nameKey, name.trim());
   }
 
-  /// This phone's Spades player key (made and saved on first use).
-  static Future<SpadesIdentity> identity(String name) =>
-      SpadesIdentity.loadOrCreate(IdleStoreSpadesKeySlot(), displayName: name);
+  /// This phone's Spades player key.
+  ///
+  /// Loads the saved key; only a genuine first use (nothing ever saved)
+  /// creates one, through the explicit [SpadesIdentity.createAndSave].
+  /// A saved key that cannot be read throws [SpadesIdentityError] and is
+  /// left untouched — it is never silently replaced with a new player.
+  static Future<SpadesIdentity> identity(String name) async {
+    final slot = IdleStoreSpadesKeySlot();
+    return await SpadesIdentity.loadExisting(slot, displayName: name) ??
+        await SpadesIdentity.createAndSave(slot, displayName: name);
+  }
 }
 
 String _plain(Object e) {
   if (e is SpadesNetError) return e.message;
+  if (e is SpadesIdentityError) return e.message;
   final s = e.toString();
   return s.startsWith('Exception: ') ? s.substring(11) : s;
 }
