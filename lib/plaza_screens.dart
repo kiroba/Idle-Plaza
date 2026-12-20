@@ -503,7 +503,11 @@ Future<void> walkUpToTable(BuildContext context, TableListing listing) async {
     messenger?.showSnackBar(
       SnackBar(
         content: Text(
-          e is SpadesNetError ? e.message : "Couldn't reach that table.",
+          e is SpadesNetError
+              ? e.message
+              : e is SpadesIdentityError
+              ? e.message
+              : "Couldn't reach that table.",
         ),
       ),
     );
@@ -550,7 +554,11 @@ class _LiveTableScreenState extends State<_LiveTableScreen> {
       await w.watch();
     } catch (e) {
       if (mounted) {
-        final msg = e is SpadesNetError ? e.message : '';
+        final msg = e is SpadesNetError
+            ? e.message
+            : e is SpadesIdentityError
+            ? e.message
+            : '';
         setState(
           () => _error =
               msg == 'That is the host phone.' ||
