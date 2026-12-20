@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
@@ -748,6 +750,39 @@ class _SpadesQrScanScreenState extends State<SpadesQrScanScreen> {
 
   @override
   Widget build(BuildContext context) {
+    // mobile_scanner has no Windows/Linux implementation; building it
+    // there throws. Send desktop players back to the join-by-code path,
+    // which already covers them.
+    if (defaultTargetPlatform == TargetPlatform.windows ||
+        defaultTargetPlatform == TargetPlatform.linux) {
+      return Scaffold(
+        appBar: AppBar(
+          backgroundColor: _panel,
+          title: const Text("Scan the host's QR"),
+        ),
+        body: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Text(
+                'QR scanning is not available on this computer. '
+                'Go back and join with the 6-digit code and the '
+                "host's address instead.",
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 16),
+              ),
+              const SizedBox(height: 20),
+              FilledButton(
+                onPressed: () => Navigator.of(context).pop(),
+                child: const Text('Back to join'),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
     return Scaffold(
       appBar: AppBar(
         backgroundColor: _panel,
