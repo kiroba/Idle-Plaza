@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:omni_core_ui/omni_core_ui.dart' show OmniOta;
 
 import 'plaza_scene_screen.dart';
+import 'plaza_topdown_screen.dart';
 import 'plaza_screens.dart';
 import 'spades_online_screens.dart';
 import 'spades_table_screen.dart';
@@ -263,6 +264,15 @@ class _IdlePlazaHomeState extends State<IdlePlazaHome> with WidgetsBindingObserv
         const SizedBox(height: 20),
         const Text('Plaza Gathering Destinations', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Colors.white)),
         const SizedBox(height: 12),
+        _buildDestinationTile(
+          title: 'OmniPlaza Map',
+          subtitle: 'The whole Plaza from above. Pinch to zoom, drag to pan',
+          icon: Icons.map_outlined,
+          color: const Color(0xFFFFC857),
+          onTap: () => Navigator.of(context).push(
+            MaterialPageRoute(builder: (_) => const PlazaTopDownScreen()),
+          ),
+        ),
         _buildDestinationTile(
           title: 'The Arcade',
           subtitle: 'The Plaza\'s first store — Brawler, Spades, 9x9 in design',
