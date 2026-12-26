@@ -219,3 +219,65 @@ extension TopDownShape on PlazaZone {
   PolygonShape? get polygon =>
       shape is PolygonShape ? shape as PolygonShape : null;
 }
+
+/// ============================================================================
+/// Slice 1b: the map is home, and the Arcade is the first place you can tap.
+/// ============================================================================
+
+/// Gap, in canvas pixels, between the Arcade spot's edge and the centre of
+/// its "Arcade" name on the map. The painter draws the name here and the
+/// tap test counts a tap on the name as a tap on the Arcade.
+const double arcadeLabelGapPx = 22;
+
+/// Half the width, in canvas pixels, of the tappable box around the
+/// "Arcade" name.
+const double arcadeLabelHalfWidthPx = 24;
+
+/// The square canvas the plan is painted on, and the mapping between its
+/// pixels (y down, origin top-left) and plan units (+x east, +y north,
+/// seed at the centre). Pure Dart so the tap test is checked without
+/// Flutter.
+class TopDownFrame {
+  /// Side of the square canvas, in canvas pixels.
+  final double side;
+
+  /// Half the plan extent the canvas frames ([PlazaTopDownPlan.viewHalfExtent]).
+  final double halfExtent;
+
+  const TopDownFrame({required this.side, required this.halfExtent});
+
+  /// Canvas pixels per plan unit.
+  double get scale => side / (2 * halfExtent);
+
+  /// Plan point for canvas pixel ([px], [py]).
+  ({double x, double y}) toPlan(double px, double py) =>
+      (x: (px - side / 2) / scale, y: (side / 2 - py) / scale);
+
+  /// Canvas pixel for plan point ([x], [y]).
+  ({double px, double py}) toCanvas(double x, double y) =>
+      (px: side / 2 + x * scale, py: side / 2 - y * scale);
+}
+
+extension TopDownTap on PlazaTopDownPlan {
+  /// True when a tap at canvas pixel ([px], [py]) lands on the Arcade: its
+  /// spot (grown by [slopPx] so a finger can hit it at any zoom) or its
+  /// name beside it. Only the Arcade opens today; every other spot is
+  /// unbuilt and a tap there does nothing.
+  bool arcadeHitAt(
+    TopDownFrame frame,
+    double px,
+    double py, {
+    double slopPx = 0,
+  }) {
+    final c = arcadeSpot.circle!;
+    final o = frame.toCanvas(c.center.x, c.center.y);
+    final r = c.radius * frame.scale + slopPx;
+    final dx = px - o.px, dy = py - o.py;
+    if (dx * dx + dy * dy <= r * r) return true;
+    // The name sits to the west of the spot (see the painter).
+    final lx = o.px - (c.radius * frame.scale + arcadeLabelGapPx);
+    final halfH = 8 + slopPx / 2;
+    return (px - lx).abs() <= arcadeLabelHalfWidthPx + slopPx / 2 &&
+        (py - o.py).abs() <= halfH;
+  }
+}
