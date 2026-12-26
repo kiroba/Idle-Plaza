@@ -24,7 +24,7 @@ void main() {
   Future<void> openArcadeTab(WidgetTester tester) async {
     await tester.pumpWidget(const MaterialApp(home: IdlePlazaHome()));
     await tester.pumpAndSettle();
-    // Two 'The Arcade' texts: the hub tile and the bottom-nav label.
+    // 'The Arcade' is the bottom-nav label (the map is home).
     await tester.tap(find.text('The Arcade').last);
     await tester.pumpAndSettle();
   }
@@ -45,6 +45,9 @@ void main() {
   testWidgets('hub shows the Plaza scene render', (tester) async {
     setPhoneViewport(tester);
     await tester.pumpWidget(const MaterialApp(home: IdlePlazaHome()));
+    await tester.pumpAndSettle();
+    // Slice 1b: the map is home; the Plaza scene is in "All places".
+    await tester.tap(find.text('All places'));
     await tester.pumpAndSettle();
     expect(
       find.byWidgetPredicate((w) =>

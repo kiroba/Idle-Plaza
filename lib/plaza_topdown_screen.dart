@@ -5,7 +5,7 @@ import 'package:flutter/material.dart';
 import 'src/plaza_topdown.dart';
 
 /// ============================================================================
-/// OMNIPLAZA TOP-DOWN (step zero)
+/// OMNIPLAZA TOP-DOWN (step zero; app home since Slice 1b)
 /// ============================================================================
 /// The already-sculpted Plaza, seen from above: Level 0 drawn from
 /// omni_plaza_model (via lib/src/plaza_topdown.dart), nothing else. Pan and
@@ -38,17 +38,56 @@ const Color _openLine = Color(0x77FFFFFF);
 const Color _label = Color(0xFFE8E8F0);
 const Color _muted = Color(0xFF9EA3B8);
 
-class PlazaTopDownScreen extends StatefulWidget {
-  const PlazaTopDownScreen({super.key});
+/// The map as its own screen (step zero's route; kept for tests and for a
+/// host that wants the map full-screen). The app home embeds [PlazaMapView]
+/// directly since Slice 1b.
+class PlazaTopDownScreen extends StatelessWidget {
+  final VoidCallback? onOpenArcade;
+  const PlazaTopDownScreen({super.key, this.onOpenArcade});
 
   @override
-  State<PlazaTopDownScreen> createState() => _PlazaTopDownScreenState();
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: _bg,
+      appBar: AppBar(
+        backgroundColor: const Color(0xFF16162A),
+        title: const Text(
+          'OmniPlaza · Level 0',
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+        ),
+      ),
+      body: SafeArea(child: PlazaMapView(onOpenArcade: onOpenArcade)),
+    );
+  }
 }
 
-class _PlazaTopDownScreenState extends State<PlazaTopDownScreen> {
+/// Slice 1b: the OmniPlaza map as the app's home. Pan and zoom as in step
+/// zero; a tap on the Arcade (its spot or its name) calls [onOpenArcade],
+/// which opens the existing Arcade screen with its cabinets. Every other
+/// spot is unbuilt and a tap there does nothing. [footer] sits under the
+/// legend (the home puts the list of places not on the map yet there).
+class PlazaMapView extends StatefulWidget {
+  final VoidCallback? onOpenArcade;
+  final Widget? footer;
+  const PlazaMapView({super.key, this.onOpenArcade, this.footer});
+
+  @override
+  State<PlazaMapView> createState() => _PlazaMapViewState();
+}
+
+class _PlazaMapViewState extends State<PlazaMapView> {
   final PlazaTopDownPlan _plan = PlazaTopDownPlan();
   final TransformationController _view = TransformationController();
+  late final TopDownFrame _frame = TopDownFrame(
+    side: _canvasSide,
+    halfExtent: _plan.viewHalfExtent,
+  );
   Size? _fittedFor;
+
+  /// How far, in screen pixels, a finger may miss the Arcade and still
+  /// open it.
+  static const double _fingerSlopPx = 24;
 
   @override
   void dispose() {
@@ -69,73 +108,84 @@ class _PlazaTopDownScreenState extends State<PlazaTopDownScreen> {
     if (size != null) _view.value = _fit(size);
   }
 
+  void _onTapUp(TapUpDetails d) {
+    final open = widget.onOpenArcade;
+    if (open == null) return;
+    final zoom = _view.value.getMaxScaleOnAxis();
+    final slop = _fingerSlopPx / (zoom <= 0 ? 1 : zoom);
+    final p = d.localPosition;
+    if (_plan.arcadeHitAt(_frame, p.dx, p.dy, slopPx: slop)) open();
+  }
+
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: _bg,
-      appBar: AppBar(
-        backgroundColor: const Color(0xFF16162A),
-        title: const Text(
-          'OmniPlaza · Level 0',
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-        ),
-        actions: [
-          IconButton(
-            tooltip: 'Fit the whole Plaza',
-            icon: const Icon(Icons.center_focus_strong),
-            onPressed: _reset,
-          ),
-        ],
-      ),
-      body: SafeArea(
-        child: Column(
-          children: [
-            Expanded(
-              child: LayoutBuilder(
-                builder: (context, constraints) {
-                  final size = constraints.biggest;
-                  if (_fittedFor == null) {
-                    // First layout: nothing listens to the controller yet.
-                    _fittedFor = size;
-                    _view.value = _fit(size);
-                  } else if (_fittedFor != size) {
-                    // Rotation / resize: refit after this frame, not
-                    // during layout.
-                    _fittedFor = size;
-                    WidgetsBinding.instance.addPostFrameCallback((_) {
-                      if (mounted && _fittedFor == size)
-                        _view.value = _fit(size);
-                    });
-                  }
-                  return InteractiveViewer(
-                    transformationController: _view,
-                    constrained: false,
-                    minScale: 0.05,
-                    maxScale: 8,
-                    boundaryMargin: const EdgeInsets.all(_canvasSide / 2),
-                    child: RepaintBoundary(
-                      child: CustomPaint(
-                        size: const Size(_canvasSide, _canvasSide),
-                        isComplex: true,
-                        painter: PlazaTopDownPainter(_plan),
+    return Column(
+      children: [
+        Expanded(
+          child: Stack(
+            children: [
+              Positioned.fill(
+                child: LayoutBuilder(
+                  builder: (context, constraints) {
+                    final size = constraints.biggest;
+                    if (_fittedFor == null) {
+                      // First layout: nothing listens to the controller yet.
+                      _fittedFor = size;
+                      _view.value = _fit(size);
+                    } else if (_fittedFor != size) {
+                      // Rotation / resize: refit after this frame, not
+                      // during layout.
+                      _fittedFor = size;
+                      WidgetsBinding.instance.addPostFrameCallback((_) {
+                        if (mounted && _fittedFor == size) {
+                          _view.value = _fit(size);
+                        }
+                      });
+                    }
+                    return InteractiveViewer(
+                      transformationController: _view,
+                      constrained: false,
+                      minScale: 0.05,
+                      maxScale: 8,
+                      boundaryMargin: const EdgeInsets.all(_canvasSide / 2),
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTapUp: _onTapUp,
+                        child: RepaintBoundary(
+                          child: CustomPaint(
+                            size: const Size(_canvasSide, _canvasSide),
+                            isComplex: true,
+                            painter: PlazaTopDownPainter(_plan),
+                          ),
+                        ),
                       ),
-                    ),
-                  );
-                },
+                    );
+                  },
+                ),
               ),
-            ),
-            _Legend(plan: _plan),
-          ],
+              Positioned(
+                top: 4,
+                right: 4,
+                child: IconButton(
+                  tooltip: 'Fit the whole Plaza',
+                  icon: const Icon(Icons.center_focus_strong, color: _muted),
+                  onPressed: _reset,
+                ),
+              ),
+            ],
+          ),
         ),
-      ),
+        _Legend(plan: _plan, onOpenArcade: widget.onOpenArcade),
+        if (widget.footer != null) widget.footer!,
+      ],
     );
   }
 }
 
 class _Legend extends StatelessWidget {
   final PlazaTopDownPlan plan;
-  const _Legend({required this.plan});
+  final VoidCallback? onOpenArcade;
+  const _Legend({required this.plan, this.onOpenArcade});
 
   @override
   Widget build(BuildContext context) {
@@ -165,9 +215,27 @@ class _Legend extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 4),
-          const Text(
-            'Pinch to zoom, drag to pan. Layout is provisional.',
-            style: TextStyle(color: _muted, fontSize: 11),
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  onOpenArcade == null
+                      ? 'Pinch to zoom, drag to pan. Layout is provisional.'
+                      : 'Tap the Arcade to go in. Pinch to zoom, drag to pan.',
+                  style: const TextStyle(color: _muted, fontSize: 11),
+                ),
+              ),
+              if (onOpenArcade != null)
+                TextButton.icon(
+                  onPressed: onOpenArcade,
+                  icon: const Icon(Icons.sports_esports, size: 16),
+                  label: const Text('Enter the Arcade'),
+                  style: TextButton.styleFrom(
+                    foregroundColor: _arcade,
+                    visualDensity: VisualDensity.compact,
+                  ),
+                ),
+            ],
           ),
         ],
       ),
@@ -294,6 +362,12 @@ class PlazaTopDownPainter extends CustomPainter {
       final r = c.radius * scale;
       switch (plan.spotOf(z)) {
         case TopDownSpot.arcade:
+          // The one place you can tap: a soft halo marks it.
+          canvas.drawCircle(
+            o,
+            r * 1.8,
+            Paint()..color = const Color(0x33BB86FC),
+          );
           canvas.drawCircle(o, r, Paint()..color = _arcade);
         case TopDownSpot.omniMindReserved:
           canvas.drawCircle(o, r, Paint()..color = _reservedFill);
@@ -333,7 +407,7 @@ class PlazaTopDownPainter extends CustomPainter {
     _text(
       canvas,
       'Arcade',
-      ao.translate(-(a.radius * scale + 22), 0),
+      ao.translate(-(a.radius * scale + arcadeLabelGapPx), 0),
       11,
       _arcade,
       bold: true,
