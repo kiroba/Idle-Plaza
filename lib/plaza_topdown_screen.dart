@@ -196,7 +196,14 @@ class _Key extends StatelessWidget {
           ),
         ),
         const SizedBox(width: 6),
-        Text(text, style: const TextStyle(color: _label, fontSize: 11)),
+        // Flexible: on a narrow phone (Verde) the long Arcade key wraps
+        // instead of overflowing.
+        Flexible(
+          child: Text(
+            text,
+            style: const TextStyle(color: _label, fontSize: 11),
+          ),
+        ),
       ],
     );
   }
