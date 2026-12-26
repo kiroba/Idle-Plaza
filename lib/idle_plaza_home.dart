@@ -27,7 +27,8 @@ import 'src/spades/session.dart' show SpadesSaveSlot;
 ///
 /// Real today: Mining accrues by wall clock (also while the app is closed, up
 /// to 24 h per claim) and is saved on this phone. The Arcade is the Plaza's
-/// first store (ground level, Avenue 1): the Brawler cabinet stands first —
+/// first store (Level 0, Games Avenue, Ring 1, from omni_plaza_model via
+/// lib/src/plaza_data.dart): the Brawler cabinet stands first —
 /// the game itself still runs from its own app build, and its cabinet's
 /// Play button opens it — and 9x9 second, in design. Spades (cabinet 04)
 /// plays in-app: its Play button pushes the table. The Omni Plaza node

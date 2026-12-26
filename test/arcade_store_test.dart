@@ -6,11 +6,12 @@ import 'package:idle_plaza/src/arcade_store.dart';
 
 void main() {
   group('Arcade storefront', () {
-    test('is the Plaza\'s first store, on the ground level', () {
+    test('is the Plaza\'s first store, at the model\'s Arcade address', () {
       expect(arcadeStorefront.name, 'The Arcade');
-      expect(arcadeStorefront.placement, contains('Ground level'));
-      expect(arcadeStorefront.placement, contains('Avenue 1'));
-      expect(arcadeStorefront.placement, contains('Storefront A'));
+      expect(arcadeStorefront.address.canonical, startsWith('L0/games/R1/'));
+      expect(arcadeStorefront.placement,
+          'Level 0 · Games Avenue · Ring 1 · Storefront A');
+      expect(arcadeStorefront.isOmniMindShop, isTrue);
     });
 
     test('cabinets stand Brawler first, 9x9 second', () {
