@@ -4,8 +4,9 @@
 /// Slice 1 of the Arcade storefront: the store's placement on the Plaza's
 /// layered avenues and its cabinets, in the order they stand on the floor.
 ///
-/// The Arcade is the FIRST store in the Plaza: ground level, Avenue 1,
-/// in the Storefront A shell (see the foundations catalog — the pond sits
+/// The Arcade is the FIRST store in the Plaza. Its address comes from
+/// omni_plaza_model (via plaza_data.dart): Level 0, Games Avenue, Ring 1,
+/// OmniMind frontage. It is drawn in the Storefront A shell (see the foundations catalog — the pond sits
 /// in front of Storefront A, so the Arcade faces the pond). Cabinet 01 is
 /// the Brawler — nearly complete, actually here, the playtest build.
 /// Cabinet 02 is 9x9 — design-stage, honestly marked as such. Behind
@@ -18,7 +19,18 @@
 /// 12 zodiac fighters with their elemental specials plus Ophiuchus, the
 /// 13th-sign boss, unplayable by design; the 9x9 facts are the ruled
 /// design (13 per side, seven shells, four heart rooms, holdout escape).
+///
+/// Plaza data (avenue, ring, level, which cabinets are model portals) is
+/// read from the model, never kept here. What stays here is the store's
+/// own content: cabinet names, taglines, honest status and details, and
+/// the two cabinets (Janken, Spades) the model has no portal for yet.
 /// ============================================================================
+library;
+
+import 'package:omni_plaza_model/omni_plaza_model.dart'
+    show PlazaAddress, PortalRecord;
+
+import 'plaza_data.dart';
 
 /// Where a cabinet stands: on the floor and playable, still being designed,
 /// or a future cabinet.
@@ -48,13 +60,28 @@ class ArcadeCabinet {
   /// from its own app build until launch wiring lands.
   final List<String> details;
 
+  /// The omni_plaza_model portal this cabinet is (`PortalRecord.id`), or
+  /// null when the model has no portal for it yet (Janken, Spades).
+  final String? portalId;
+
   const ArcadeCabinet({
     required this.id,
     required this.name,
     required this.tagline,
     required this.status,
     required this.details,
+    this.portalId,
   });
+
+  /// The model's portal record for this cabinet, or null.
+  PortalRecord? get portal {
+    final pid = portalId;
+    if (pid == null) return null;
+    for (final p in arcadePortals) {
+      if (p.id == pid) return p;
+    }
+    return null;
+  }
 }
 
 /// A Brawler fighter's element — the four classical elements, three signs
@@ -135,31 +162,49 @@ class NineByNineDesign {
 /// The Arcade storefront itself.
 class ArcadeStorefront {
   final String name;
-  final String placement;
+
+  /// Where it stands, from omni_plaza_model (L0 / games / R1).
+  final PlazaAddress address;
+
+  /// The art shell it is drawn in (foundations catalog). Art, not Plaza
+  /// data.
+  final String shell;
+
   final List<ArcadeCabinet> cabinets;
 
   const ArcadeStorefront({
     required this.name,
-    required this.placement,
+    required this.address,
+    required this.shell,
     required this.cabinets,
   });
+
+  /// "Level 0 · Games Avenue · Ring 1 · Storefront A", built from the
+  /// model's address.
+  String get placement => '${plazaAddressLabel(address)} · $shell';
+
+  /// Ring 0/1 frontage is the Omniverse's own (OmniMind) shops.
+  bool get isOmniMindShop => isOmniMindFrontage(address);
 
   /// Cabinet 01 — first on the floor.
   ArcadeCabinet get firstCabinet => cabinets.first;
 }
 
-/// The Arcade: the Plaza's first store — ground level, Avenue 1, in the
-/// Storefront A shell. Brawler first (it is nearly complete and actually
-/// here), 9x9 second (design-stage), Janken and Spades behind them.
-const ArcadeStorefront arcadeStorefront = ArcadeStorefront(
+/// The Arcade: the Plaza's first store, at the model's Arcade address
+/// (Level 0, Games Avenue, Ring 1), in the Storefront A shell. Brawler
+/// first (it is nearly complete and actually here), 9x9 second
+/// (design-stage), Janken and Spades behind them.
+final ArcadeStorefront arcadeStorefront = ArcadeStorefront(
   name: 'The Arcade',
-  placement: 'Ground level · Avenue 1 · Storefront A',
-  cabinets: [
+  address: arcadeAddress,
+  shell: 'Storefront A',
+  cabinets: const [
     ArcadeCabinet(
       id: 'brawler',
       name: 'OmniBrawler',
       tagline: '2D zodiac fighter — PvP in the Halo Plaza arena',
       status: ArcadeCabinetStatus.playable,
+      portalId: 'plaza_brawler',
       details: [
         '12 zodiac fighters, each with an elemental special',
         'Online PvP versus, with dual-signed match results',
@@ -172,6 +217,7 @@ const ArcadeStorefront arcadeStorefront = ArcadeStorefront(
       name: '9x9',
       tagline: 'Psychological ecopunk horror — the living maze',
       status: ArcadeCabinetStatus.inDesign,
+      portalId: 'nine_by_nine',
       details: [
         'A living, grown maze: 13 rooms per side, seven shells, four heart rooms',
         'Escape is a holdout — stay in the correct room until the exit opens',

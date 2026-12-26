@@ -32,6 +32,16 @@ dependencies:
       # counts as a different source, which fails version solving.
       ref: 836a1abcd20b397f3278c42517d8f34086d9bc94
       path: packages/omni_core
+  # The Plaza's data (avenues, the Arcade's address, frontage): the
+  # pure-Dart omni_plaza_model from The-Omniverse, the single source for
+  # lib/src/plaza_data.dart. Pinned by commit SHA (PR #152, merged
+  # Dec 26, 2026) so a later change to the model never lands in this app
+  # unannounced; bump the ref on purpose. No runtime deps of its own.
+  omni_plaza_model:
+    git:
+      url: https://github.com/kiroba/The-Omniverse.git
+      ref: 34361cd6162de15e6a250f1f617abe9c4763433a
+      path: packages/omni_plaza_model
   # The Omni Plaza node token, kept in secure storage like Brawler's.
   flutter_secure_storage: ^9.2.4
   cryptography: ^2.7.0

@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 
 import 'spades_online_screens.dart' show SpadesPlayerProfile;
 import 'spades_table_screen.dart';
+import 'src/plaza_data.dart' show arcadeAddressLabel;
 import 'src/plaza_live_tables.dart';
 import 'src/spades/cards.dart' as sp;
 import 'src/spades/net/net.dart';
@@ -194,7 +195,7 @@ class _PlazaBigScreenState extends State<PlazaBigScreen> with _HoldsLiveTables {
           children: [
             _line('Welcome to Halo Plaza', bold: true),
             _line(
-              'The Arcade: Level 0 · Games Avenue · Ring 1',
+              'The Arcade: $arcadeAddressLabel',
               color: Colors.white70,
             ),
             _line(
