@@ -75,16 +75,23 @@ void main() {
     expect(find.text('Arcade screens'), findsOneWidget);
   });
 
-  testWidgets('All places opens the plain list; landscape does not throw', (
-    tester,
-  ) async {
+  testWidgets('landscape (rotation) does not throw', (tester) async {
     await pumpHome(tester, const Size(854, 480));
     await tester.pump();
+    expect(find.byType(PlazaMapView), findsOneWidget);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('All places opens the plain list of every place', (tester) async {
+    // Tall viewport: the lazy list builds every row without scrolling.
+    await pumpHome(tester, const Size(800, 2400));
     await tester.tap(find.text('All places'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 500));
     expect(find.text('All Plaza places'), findsOneWidget);
     expect(find.text('Plaza Gathering Destinations'), findsOneWidget);
+    for (final p in plazaPlaces) {
+      expect(find.text(p.title), findsWidgets);
+    }
   });
 }

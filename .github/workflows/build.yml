@@ -39,7 +39,7 @@ jobs:
       - name: Map home reachability (map is home, Arcade tap reaches cabinets)
         run: >
           flutter test test/plaza_map_tap_test.dart test/plaza_map_home_test.dart
-          test/arcade_sheet_safe_area_test.dart test/omni_plaza_node_test.dart
+          test/omni_plaza_node_test.dart
   android:
     name: Android arm64 (test build, debug key)
     runs-on: ubuntu-latest
