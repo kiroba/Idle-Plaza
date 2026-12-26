@@ -51,6 +51,38 @@ jobs:
         with:
           name: idle-plaza-android-arm64
           path: idle-plaza-android-arm64.apk
+  android-armv7:
+    # 32-bit lane: Kiro's Verde (Hot Pepper HPPH88L, MediaTek MT6739) is
+    # armeabi-v7a only, so the arm64 APK will not install there. Every
+    # OmniPlaza slice's proof build is this artifact on Verde.
+    name: Android armeabi-v7a (32-bit test build for Verde, debug key)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          flutter-version: '3.47.9'
+      - name: Install dependencies
+        run: flutter pub get
+      - name: Build APK (armeabi-v7a)
+        run: |
+          flutter build apk --release --target-platform android-arm --android-skip-build-dependency-validation \
+            --dart-define=OMNI_APP=idle-plaza --dart-define=OMNI_BUILD=$((1000 + ${{ github.run_number }}))
+          cp build/app/outputs/flutter-apk/app-release.apk idle-plaza-android-armeabi-v7a.apk
+      - name: Check the APK carries armeabi-v7a native libs
+        run: |
+          unzip -l idle-plaza-android-armeabi-v7a.apk | grep 'lib/' | awk '{print $4}' | sort
+          unzip -l idle-plaza-android-armeabi-v7a.apk | grep -q 'lib/armeabi-v7a/libflutter.so'
+          unzip -l idle-plaza-android-armeabi-v7a.apk | grep -q 'lib/armeabi-v7a/libapp.so'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: idle-plaza-android-armeabi-v7a
+          path: idle-plaza-android-armeabi-v7a.apk
   windows:
     name: Windows x64 (test build, unsigned)
     runs-on: windows-latest
