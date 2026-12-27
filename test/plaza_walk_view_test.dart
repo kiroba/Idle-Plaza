@@ -117,10 +117,11 @@ void main() {
     );
     await tester.pump();
     final iv = tester.widget<InteractiveViewer>(find.byType(InteractiveViewer));
-    final before = iv.transformationController!.value.getMaxScaleOnAxis();
+    // x-axis scale (getMaxScaleOnAxis also counts z, which stays 1).
+    final before = iv.transformationController!.value.entry(0, 0);
     await tester.tap(find.byTooltip('Find me'));
     await tester.pump();
-    final after = iv.transformationController!.value.getMaxScaleOnAxis();
+    final after = iv.transformationController!.value.entry(0, 0);
     expect(after, greaterThan(before * 2));
     expect(tester.takeException(), isNull);
   });

@@ -280,8 +280,7 @@ class _PlazaMapViewState extends State<PlazaMapView>
                                     painter: PlazaFiguresPainter(
                                       walk: _walk,
                                       frame: _frame,
-                                      zoom: () =>
-                                          _view.value.getMaxScaleOnAxis(),
+                                      zoom: () => _view.value.entry(0, 0),
                                       repaint: Listenable.merge([
                                         _frames,
                                         _view,
