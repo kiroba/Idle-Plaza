@@ -1,22 +1,49 @@
+import 'dart:io' show Platform;
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart' show Ticker;
+import 'package:flutter/services.dart'
+    show KeyDownEvent, KeyEvent, KeyUpEvent, LogicalKeyboardKey;
 
 import 'src/plaza_topdown.dart';
+import 'src/plaza_walk.dart';
 
 /// ============================================================================
-/// OMNIPLAZA TOP-DOWN (step zero; app home since Slice 1b)
+/// OMNIPLAZA TOP-DOWN (step zero; app home since Slice 1b; walkable since A)
 /// ============================================================================
 /// The already-sculpted Plaza, seen from above: Level 0 drawn from
-/// omni_plaza_model (via lib/src/plaza_topdown.dart), nothing else. Pan and
-/// zoom only: no operator, no Halo, no presence, no movement, no chat, no
-/// node. One CustomPaint inside an InteractiveViewer, painted once and then
-/// only moved and scaled, so it stays light on Verde (32-bit, MT6739). No
-/// image assets, no 3D, no timers.
+/// omni_plaza_model (via lib/src/plaza_topdown.dart). Pan and zoom, plus
+/// (Slice A) the local operator and their Halo; still no presence, no chat,
+/// no node. The map is one CustomPaint inside an InteractiveViewer, painted
+/// once and then only moved and scaled, so it stays light on Verde (32-bit,
+/// MT6739). No image assets, no 3D.
 ///
 /// Every device gets this same face (armeabi-v7a, arm64, Windows): one
 /// painter, no per-platform branch.
+///
+/// Slice A adds the local operator and their Halo on top (game logic in
+/// lib/src/plaza_walk.dart, pure Dart). The map layer is still painted once;
+/// only a small figures layer repaints while the stage ticks. Control: an
+/// on-screen thumb stick (bottom left), plus arrow keys / WASD on a PC. No
+/// name labels, no network, no node, no other operators.
 /// ============================================================================
+
+/// False under `flutter test` (which sets FLUTTER_TEST), so widget tests
+/// that pump the home don't run a never-settling stage ticker.
+final bool plazaWalkLive = !Platform.environment.containsKey('FLUTTER_TEST');
+
+/// Keys that walk the operator on a PC: arrows and WASD.
+final Set<LogicalKeyboardKey> _walkKeys = {
+  LogicalKeyboardKey.arrowUp,
+  LogicalKeyboardKey.arrowDown,
+  LogicalKeyboardKey.arrowLeft,
+  LogicalKeyboardKey.arrowRight,
+  LogicalKeyboardKey.keyW,
+  LogicalKeyboardKey.keyA,
+  LogicalKeyboardKey.keyS,
+  LogicalKeyboardKey.keyD,
+};
 
 /// Side of the square canvas, in logical pixels, before zoom.
 const double _canvasSide = 640;
@@ -37,6 +64,9 @@ const Color _portal = Color(0xFF03DAC6);
 const Color _openLine = Color(0x77FFFFFF);
 const Color _label = Color(0xFFE8E8F0);
 const Color _muted = Color(0xFF9EA3B8);
+const Color _operatorFill = Color(0xFFF4F1EA);
+const Color _operatorEdge = Color(0xFF0F0F1A);
+const Color _halo = Color(0xFF8FF5E4);
 
 /// The map as its own screen (step zero's route; kept for tests and for a
 /// host that wants the map full-screen). The app home embeds [PlazaMapView]
@@ -67,17 +97,42 @@ class PlazaTopDownScreen extends StatelessWidget {
 /// which opens the existing Arcade screen with its cabinets. Every other
 /// spot is unbuilt and a tap there does nothing. [footer] sits under the
 /// legend (the home puts the list of places not on the map yet there).
+///
+/// Slice A: the operator walks the map with the thumb stick and their Halo
+/// lives beside them on its own. [animate] runs the stage ticker (default:
+/// on, except under `flutter test`); [haloSeed] fixes the Halo's choices
+/// (default: a fresh seed each launch).
 class PlazaMapView extends StatefulWidget {
   final VoidCallback? onOpenArcade;
   final Widget? footer;
-  const PlazaMapView({super.key, this.onOpenArcade, this.footer});
+  final bool? animate;
+  final int? haloSeed;
+  const PlazaMapView({
+    super.key,
+    this.onOpenArcade,
+    this.footer,
+    this.animate,
+    this.haloSeed,
+  });
 
   @override
   State<PlazaMapView> createState() => _PlazaMapViewState();
 }
 
-class _PlazaMapViewState extends State<PlazaMapView> {
+class _PlazaMapViewState extends State<PlazaMapView>
+    with SingleTickerProviderStateMixin {
   final PlazaTopDownPlan _plan = PlazaTopDownPlan();
+  late final PlazaWalk _walk = PlazaWalk.start(
+    _plan,
+    haloSeed:
+        widget.haloSeed ?? (DateTime.now().microsecondsSinceEpoch & 0x7fffffff),
+  );
+  final ValueNotifier<int> _frames = ValueNotifier<int>(0);
+  Ticker? _ticker;
+  Duration _last = Duration.zero;
+  PlanPoint _stick = PlanPoint.zero;
+  final Set<LogicalKeyboardKey> _keys = {};
+  final FocusNode _focus = FocusNode(debugLabel: 'plaza-walk-keys');
   final TransformationController _view = TransformationController();
   late final TopDownFrame _frame = TopDownFrame(
     side: _canvasSide,
@@ -90,9 +145,59 @@ class _PlazaMapViewState extends State<PlazaMapView> {
   static const double _fingerSlopPx = 24;
 
   @override
+  void initState() {
+    super.initState();
+    if (widget.animate ?? plazaWalkLive) {
+      _ticker = createTicker(_onTick)..start();
+    }
+  }
+
+  @override
   void dispose() {
+    _ticker?.dispose();
+    _frames.dispose();
+    _focus.dispose();
     _view.dispose();
     super.dispose();
+  }
+
+  void _onTick(Duration elapsed) {
+    final dt = (elapsed - _last).inMicroseconds / 1e6;
+    _last = elapsed;
+    _walk.tick(dt, _stick.length > 0 ? _stick : _keyStick());
+    _frames.value++;
+  }
+
+  PlanPoint _keyStick() {
+    if (_keys.isEmpty) return PlanPoint.zero;
+    bool any(LogicalKeyboardKey a, LogicalKeyboardKey b) =>
+        _keys.contains(a) || _keys.contains(b);
+    return stickFromKeys(
+      up: any(LogicalKeyboardKey.arrowUp, LogicalKeyboardKey.keyW),
+      down: any(LogicalKeyboardKey.arrowDown, LogicalKeyboardKey.keyS),
+      left: any(LogicalKeyboardKey.arrowLeft, LogicalKeyboardKey.keyA),
+      right: any(LogicalKeyboardKey.arrowRight, LogicalKeyboardKey.keyD),
+    );
+  }
+
+  KeyEventResult _onKey(FocusNode node, KeyEvent e) {
+    if (!_walkKeys.contains(e.logicalKey)) return KeyEventResult.ignored;
+    if (e is KeyDownEvent) _keys.add(e.logicalKey);
+    if (e is KeyUpEvent) _keys.remove(e.logicalKey);
+    return KeyEventResult.handled;
+  }
+
+  /// Zoom in on the operator.
+  void _findMe() {
+    final size = _fittedFor;
+    if (size == null) return;
+    final p = _walk.operator.position;
+    final c = _frame.toCanvas(p.x, p.y);
+    const s = 2.5;
+    final fit = (size.shortestSide / _canvasSide).clamp(0.05, 8.0) * s;
+    final tx = size.width / 2 - c.px * fit;
+    final ty = size.height / 2 - c.py * fit;
+    _view.value = Matrix4(fit, 0, 0, 0, 0, fit, 0, 0, 0, 0, 1, 0, tx, ty, 0, 1);
   }
 
   /// Fit the whole Plaza in [viewport], centred.
@@ -119,67 +224,260 @@ class _PlazaMapViewState extends State<PlazaMapView> {
 
   @override
   Widget build(BuildContext context) {
-    return Column(
-      children: [
-        Expanded(
-          child: Stack(
-            children: [
-              Positioned.fill(
-                child: LayoutBuilder(
-                  builder: (context, constraints) {
-                    final size = constraints.biggest;
-                    if (_fittedFor == null) {
-                      // First layout: nothing listens to the controller yet.
-                      _fittedFor = size;
-                      _view.value = _fit(size);
-                    } else if (_fittedFor != size) {
-                      // Rotation / resize: refit after this frame, not
-                      // during layout.
-                      _fittedFor = size;
-                      WidgetsBinding.instance.addPostFrameCallback((_) {
-                        if (mounted && _fittedFor == size) {
-                          _view.value = _fit(size);
-                        }
-                      });
-                    }
-                    return InteractiveViewer(
-                      transformationController: _view,
-                      constrained: false,
-                      minScale: 0.05,
-                      maxScale: 8,
-                      boundaryMargin: const EdgeInsets.all(_canvasSide / 2),
-                      child: GestureDetector(
-                        behavior: HitTestBehavior.opaque,
-                        onTapUp: _onTapUp,
-                        child: RepaintBoundary(
-                          child: CustomPaint(
-                            size: const Size(_canvasSide, _canvasSide),
-                            isComplex: true,
-                            painter: PlazaTopDownPainter(_plan),
+    return Focus(
+      focusNode: _focus,
+      autofocus: true,
+      onKeyEvent: _onKey,
+      child: Column(
+        children: [
+          Expanded(
+            child: Stack(
+              children: [
+                Positioned.fill(
+                  child: LayoutBuilder(
+                    builder: (context, constraints) {
+                      final size = constraints.biggest;
+                      if (_fittedFor == null) {
+                        // First layout: nothing listens to the controller yet.
+                        _fittedFor = size;
+                        _view.value = _fit(size);
+                      } else if (_fittedFor != size) {
+                        // Rotation / resize: refit after this frame, not
+                        // during layout.
+                        _fittedFor = size;
+                        WidgetsBinding.instance.addPostFrameCallback((_) {
+                          if (mounted && _fittedFor == size) {
+                            _view.value = _fit(size);
+                          }
+                        });
+                      }
+                      return InteractiveViewer(
+                        transformationController: _view,
+                        constrained: false,
+                        minScale: 0.05,
+                        maxScale: 8,
+                        boundaryMargin: const EdgeInsets.all(_canvasSide / 2),
+                        child: GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTapUp: _onTapUp,
+                          child: SizedBox(
+                            width: _canvasSide,
+                            height: _canvasSide,
+                            child: Stack(
+                              children: [
+                                RepaintBoundary(
+                                  child: CustomPaint(
+                                    size: const Size(_canvasSide, _canvasSide),
+                                    isComplex: true,
+                                    painter: PlazaTopDownPainter(_plan),
+                                  ),
+                                ),
+                                // Slice A: operator + Halo, the only layer
+                                // that repaints while the stage ticks.
+                                RepaintBoundary(
+                                  child: CustomPaint(
+                                    size: const Size(_canvasSide, _canvasSide),
+                                    painter: PlazaFiguresPainter(
+                                      walk: _walk,
+                                      frame: _frame,
+                                      zoom: () =>
+                                          _view.value.getMaxScaleOnAxis(),
+                                      repaint: Listenable.merge([
+                                        _frames,
+                                        _view,
+                                      ]),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
                         ),
+                      );
+                    },
+                  ),
+                ),
+                Positioned(
+                  top: 4,
+                  right: 4,
+                  child: Column(
+                    children: [
+                      IconButton(
+                        tooltip: 'Fit the whole Plaza',
+                        icon: const Icon(
+                          Icons.center_focus_strong,
+                          color: _muted,
+                        ),
+                        onPressed: _reset,
                       ),
-                    );
-                  },
+                      IconButton(
+                        tooltip: 'Find me',
+                        icon: const Icon(Icons.my_location, color: _muted),
+                        onPressed: _findMe,
+                      ),
+                    ],
+                  ),
                 ),
-              ),
-              Positioned(
-                top: 4,
-                right: 4,
-                child: IconButton(
-                  tooltip: 'Fit the whole Plaza',
-                  icon: const Icon(Icons.center_focus_strong, color: _muted),
-                  onPressed: _reset,
+                Positioned(
+                  left: 12,
+                  bottom: 12,
+                  child: PlazaThumbStick(onChanged: (v) => _stick = v),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
-        ),
-        _Legend(plan: _plan, onOpenArcade: widget.onOpenArcade),
-        if (widget.footer != null) widget.footer!,
-      ],
+          _Legend(plan: _plan, onOpenArcade: widget.onOpenArcade),
+          if (widget.footer != null) widget.footer!,
+        ],
+      ),
     );
   }
+}
+
+/// Slice A's control: a small on-screen thumb stick. Drag the knob; the
+/// further from the centre, the faster the operator walks. Reports a
+/// plan-axis vector (+y north), length 0..1, and zero on release.
+class PlazaThumbStick extends StatefulWidget {
+  final ValueChanged<PlanPoint> onChanged;
+  final double size;
+  const PlazaThumbStick({super.key, required this.onChanged, this.size = 104});
+
+  @override
+  State<PlazaThumbStick> createState() => _PlazaThumbStickState();
+}
+
+class _PlazaThumbStickState extends State<PlazaThumbStick> {
+  Offset _knob = Offset.zero;
+
+  double get _radius => widget.size / 2 - 14;
+
+  void _move(Offset local) {
+    final c = Offset(widget.size / 2, widget.size / 2);
+    var d = local - c;
+    if (d.distance > _radius) d = d / d.distance * _radius;
+    setState(() => _knob = d);
+    widget.onChanged(stickFromDrag(d.dx, d.dy, _radius));
+  }
+
+  void _release() {
+    setState(() => _knob = Offset.zero);
+    widget.onChanged(PlanPoint.zero);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      label: 'Walk',
+      child: GestureDetector(
+        key: const Key('plaza-walk-stick'),
+        behavior: HitTestBehavior.opaque,
+        onPanStart: (d) => _move(d.localPosition),
+        onPanUpdate: (d) => _move(d.localPosition),
+        onPanEnd: (_) => _release(),
+        onPanCancel: _release,
+        child: SizedBox(
+          width: widget.size,
+          height: widget.size,
+          child: CustomPaint(painter: _StickPainter(_knob)),
+        ),
+      ),
+    );
+  }
+}
+
+class _StickPainter extends CustomPainter {
+  final Offset knob;
+  _StickPainter(this.knob);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final c = size.center(Offset.zero);
+    canvas.drawCircle(
+      c,
+      size.shortestSide / 2,
+      Paint()..color = const Color(0x3310101C),
+    );
+    canvas.drawCircle(
+      c,
+      size.shortestSide / 2 - 1,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.5
+        ..color = const Color(0x669EA3B8),
+    );
+    canvas.drawCircle(c + knob, 18, Paint()..color = const Color(0xCCE8E8F0));
+  }
+
+  @override
+  bool shouldRepaint(_StickPainter old) => old.knob != knob;
+}
+
+/// Slice A: paints the operator and their Halo, nothing else. No name
+/// labels (names hidden, like real life). The Halo sits on the ground: a
+/// soft ring at floor level, no lift, since no float animation is unlocked.
+/// Figures keep a minimum on-screen size so they stay visible zoomed out.
+class PlazaFiguresPainter extends CustomPainter {
+  final PlazaWalk walk;
+  final TopDownFrame frame;
+  final double Function() zoom;
+
+  PlazaFiguresPainter({
+    required this.walk,
+    required this.frame,
+    required this.zoom,
+    super.repaint,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final z = zoom();
+    final k = z <= 0 ? 1.0 : z;
+    Offset at(PlanPoint p) {
+      final c = frame.toCanvas(p.x, p.y);
+      return Offset(c.px, c.py);
+    }
+
+    // Halo: on the ground, a glowing ring.
+    final h = walk.halo;
+    final ho = at(h.position);
+    final hr = math.max(h.tuning.bodyRadius * frame.scale, 3.5 / k);
+    canvas.drawCircle(ho, hr * 1.9, Paint()..color = const Color(0x338FF5E4));
+    canvas.drawCircle(
+      ho,
+      hr,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = math.max(hr * 0.35, 1.2 / k)
+        ..color = _halo,
+    );
+
+    // Operator: a body with a facing tick.
+    final op = walk.operator;
+    final o = at(op.position);
+    final r = math.max(op.tuning.bodyRadius * frame.scale, 5.5 / k);
+    canvas.drawCircle(o, r, Paint()..color = _operatorFill);
+    canvas.drawCircle(
+      o,
+      r,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = math.max(r * 0.18, 1 / k)
+        ..color = _operatorEdge,
+    );
+    final f = op.facing;
+    canvas.drawLine(
+      o,
+      o + Offset(f.x, -f.y) * (r * 1.55),
+      Paint()
+        ..strokeWidth = math.max(r * 0.3, 1.2 / k)
+        ..strokeCap = StrokeCap.round
+        ..color = _operatorFill,
+    );
+  }
+
+  @override
+  bool shouldRepaint(PlazaFiguresPainter old) =>
+      !identical(old.walk, walk) || !identical(old.frame, frame);
 }
 
 class _Legend extends StatelessWidget {
@@ -220,8 +518,9 @@ class _Legend extends StatelessWidget {
               Expanded(
                 child: Text(
                   onOpenArcade == null
-                      ? 'Pinch to zoom, drag to pan. Layout is provisional.'
-                      : 'Tap the Arcade to go in. Pinch to zoom, drag to pan.',
+                      ? 'Stick to walk. Pinch to zoom, drag to pan.'
+                      : 'Stick to walk. Tap the Arcade to go in. '
+                            'Pinch to zoom, drag to pan.',
                   style: const TextStyle(color: _muted, fontSize: 11),
                 ),
               ),
