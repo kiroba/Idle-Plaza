@@ -104,7 +104,7 @@ void main() {
     });
   });
 
-  // The chip sits below the scene card in a lazy ListView; a tall viewport
+  // The chip sits below the scene card in the "All places" ListView; a tall viewport
   // builds it without scrolling.
   void tallViewport(WidgetTester tester) {
     tester.view.physicalSize = const Size(800, 2400);
@@ -119,6 +119,10 @@ void main() {
     await tester.pumpWidget(MaterialApp(home: IdlePlazaHome(omniPlazaNode: node)));
     await tester.pump();
     await tester.pump();
+    // Slice 1b: the map is home; the chip lives in the "All places" list.
+    await tester.tap(find.text('All places'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
     expect(find.text('Omni Plaza node not answering'), findsOneWidget);
     // The Plaza itself is still there, whole, with no node.
     expect(find.text('Plaza Gathering Destinations'), findsOneWidget);
@@ -139,6 +143,10 @@ void main() {
     await tester.pumpWidget(MaterialApp(home: IdlePlazaHome(omniPlazaNode: node)));
     await tester.pump();
     await tester.pump();
+    // Slice 1b: the map is home; the chip lives in the "All places" list.
+    await tester.tap(find.text('All places'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
     expect(find.text('Omni Plaza node connected · v8.28.0'), findsOneWidget);
   });
 }

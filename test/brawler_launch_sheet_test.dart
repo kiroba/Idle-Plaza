@@ -26,7 +26,7 @@ void main() {
     await tester.pumpWidget(
         MaterialApp(home: IdlePlazaHome(brawlerLauncher: launcher)));
     await tester.pumpAndSettle();
-    // Two 'The Arcade' texts: the hub tile and the bottom-nav label.
+    // 'The Arcade' is the bottom-nav label (the map is home).
     await tester.tap(find.text('The Arcade').last);
     await tester.pumpAndSettle();
   }

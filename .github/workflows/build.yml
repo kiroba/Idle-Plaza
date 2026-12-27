@@ -15,7 +15,7 @@ jobs:
     # The Plaza's data comes from omni_plaza_model (The-Omniverse, pinned
     # in pubspec.yaml). These pure-Dart tests prove it; widget tests are
     # not run here.
-    name: Plaza data + top-down tests (omni_plaza_model)
+    name: Plaza data + map home tests (omni_plaza_model)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -25,15 +25,21 @@ jobs:
           flutter-version: '3.47.9'
       - name: Install dependencies
         run: flutter pub get
-      - name: Analyze the step-zero top-down files (infos fail the build)
+      - name: Analyze the top-down map files (infos fail the build)
         run: >
           flutter analyze --fatal-infos --fatal-warnings
           lib/plaza_topdown_screen.dart lib/src/plaza_topdown.dart
+          lib/src/plaza_places.dart
           test/plaza_topdown_test.dart test/plaza_topdown_screen_test.dart
+          test/plaza_map_tap_test.dart test/plaza_map_home_test.dart
       - name: Plaza data + Arcade + top-down tests
         run: >
           flutter test test/plaza_model_data_test.dart test/arcade_store_test.dart
           test/plaza_topdown_test.dart test/plaza_topdown_screen_test.dart
+      - name: Map home reachability (map is home, Arcade tap reaches cabinets)
+        run: >
+          flutter test test/plaza_map_tap_test.dart test/plaza_map_home_test.dart
+          test/omni_plaza_node_test.dart
   android:
     name: Android arm64 (test build, debug key)
     runs-on: ubuntu-latest

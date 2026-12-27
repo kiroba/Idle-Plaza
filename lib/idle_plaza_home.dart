@@ -17,6 +17,7 @@ import 'src/idle_store.dart';
 import 'src/omni_plaza_node.dart';
 import 'src/omni_plaza_node_chip.dart';
 import 'src/omni_plaza_node_token_store.dart';
+import 'src/plaza_places.dart';
 import 'src/spades/session.dart' show SpadesSaveSlot;
 
 /// ============================================================================
@@ -44,6 +45,11 @@ import 'src/spades/session.dart' show SpadesSaveSlot;
 /// screen walks up to it to watch the live game (read-only, with the table
 /// chat). The Plaza here is scene renders, not a walkable 3D world yet, so
 /// walking up is a tap.
+///
+/// Slice 1b (Dec 2026): the OmniPlaza map (lib/plaza_topdown_screen.dart) is
+/// the home screen; tapping the Arcade on it opens the Arcade. The places
+/// not on the map yet (lib/src/plaza_places.dart) keep a plain list under
+/// the map, and the old hub list lives behind "All places".
 /// ============================================================================
 
 const String _miningKey = 'skill.mining';
@@ -69,7 +75,7 @@ class IdlePlazaHome extends StatefulWidget {
 }
 
 class _IdlePlazaHomeState extends State<IdlePlazaHome> with WidgetsBindingObserver {
-  int _currentZoneIndex = 0; // 0: Plaza Hub, 1: Arcade Lounge, 2: RPG Idle Realm
+  int _currentZoneIndex = 0; // 0: Plaza Map (home), 1: Arcade Lounge, 2: RPG Idle Realm
 
   final IdleStore _store = IdleStore();
   late final OmniPlazaNode _omniPlazaNode = widget.omniPlazaNode ??
@@ -219,7 +225,7 @@ class _IdlePlazaHomeState extends State<IdlePlazaHome> with WidgetsBindingObserv
         unselectedItemColor: Colors.grey,
         onTap: (index) => setState(() => _currentZoneIndex = index),
         items: const [
-          BottomNavigationBarItem(icon: Icon(Icons.location_city_outlined), label: 'Plaza Hub'),
+          BottomNavigationBarItem(icon: Icon(Icons.map_outlined), label: 'Plaza Map'),
           BottomNavigationBarItem(icon: Icon(Icons.sports_esports_outlined), label: 'The Arcade'),
           BottomNavigationBarItem(icon: Icon(Icons.shield_outlined), label: 'RPG Idle Realm'),
         ],
@@ -235,11 +241,95 @@ class _IdlePlazaHomeState extends State<IdlePlazaHome> with WidgetsBindingObserv
         return _buildRpgIdleRealmView();
       case 0:
       default:
-        return _buildPlazaHubView();
+        return _buildPlazaMapHome();
     }
   }
 
-  Widget _buildPlazaHubView() {
+  /// Slice 1b: the OmniPlaza map is home. Tapping the Arcade on the map
+  /// opens the Arcade (its cabinets, unchanged). Places not on the map yet
+  /// keep a plain list under it until each one has a spot.
+  Widget _buildPlazaMapHome() {
+    return PlazaMapView(
+      onOpenArcade: () => setState(() => _currentZoneIndex = 1),
+      footer: _buildUnplacedStrip(),
+    );
+  }
+
+  void _openPlace(PlazaPlace place) {
+    switch (place) {
+      case PlazaPlace.arcade:
+        setState(() => _currentZoneIndex = 1);
+      case PlazaPlace.rpgIdleRealm:
+        setState(() => _currentZoneIndex = 2);
+      case PlazaPlace.plazaFoundations:
+        Navigator.of(context).push(
+          MaterialPageRoute(builder: (_) => const PlazaSceneScreen()),
+        );
+    }
+  }
+
+  /// The plain list fallback: one chip per place with no spot on the map
+  /// yet, plus the full list (Plaza scene, big screen, node chip, every
+  /// place).
+  Widget _buildUnplacedStrip() {
+    return Container(
+      width: double.infinity,
+      color: const Color(0xFF12122A),
+      padding: const EdgeInsets.fromLTRB(12, 6, 12, 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Text('Not on the map yet',
+              style: TextStyle(color: Colors.grey, fontSize: 11)),
+          const SizedBox(height: 4),
+          Wrap(
+            spacing: 8,
+            runSpacing: 4,
+            children: [
+              for (final p in unplacedPlazaPlaces)
+                ActionChip(
+                  label: Text(p.title, style: const TextStyle(fontSize: 12)),
+                  visualDensity: VisualDensity.compact,
+                  onPressed: () => _openPlace(p.place),
+                ),
+              ActionChip(
+                avatar: const Icon(Icons.list, size: 16),
+                label: const Text('All places', style: TextStyle(fontSize: 12)),
+                visualDensity: VisualDensity.compact,
+                onPressed: _openPlacesList,
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _openPlacesList() {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (routeContext) {
+          void go(VoidCallback action) {
+            Navigator.of(routeContext).pop();
+            action();
+          }
+
+          return Scaffold(
+            appBar: AppBar(
+              backgroundColor: const Color(0xFF16162A),
+              title: const Text('All Plaza places'),
+            ),
+            body: _buildPlazaHubView(go),
+          );
+        },
+      ),
+    );
+  }
+
+  /// The old Plaza Hub list, now the plain list behind "All places".
+  /// [go] closes the list page, then runs the action.
+  Widget _buildPlazaHubView(void Function(VoidCallback) go) {
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
@@ -254,7 +344,7 @@ class _IdlePlazaHomeState extends State<IdlePlazaHome> with WidgetsBindingObserv
             child: FractionallySizedBox(
               widthFactor: 0.7,
               child: PlazaBigScreen(
-                onOpenArcade: () => setState(() => _currentZoneIndex = 1),
+                onOpenArcade: () => go(() => _openPlace(PlazaPlace.arcade)),
               ),
             ),
           ),
@@ -265,36 +355,25 @@ class _IdlePlazaHomeState extends State<IdlePlazaHome> with WidgetsBindingObserv
         const Text('Plaza Gathering Destinations', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Colors.white)),
         const SizedBox(height: 12),
         _buildDestinationTile(
-          title: 'OmniPlaza Map',
-          subtitle: 'The whole Plaza from above. Pinch to zoom, drag to pan',
-          icon: Icons.map_outlined,
-          color: const Color(0xFFFFC857),
-          onTap: () => Navigator.of(context).push(
-            MaterialPageRoute(builder: (_) => const PlazaTopDownScreen()),
-          ),
-        ),
-        _buildDestinationTile(
           title: 'The Arcade',
-          subtitle: 'The Plaza\'s first store — Brawler, Spades, 9x9 in design',
+          subtitle: 'On the map: Level 0, Games Avenue, Ring 1',
           icon: Icons.sports_esports,
           color: const Color(0xFFBB86FC),
-          onTap: () => setState(() => _currentZoneIndex = 1),
+          onTap: () => go(() => _openPlace(PlazaPlace.arcade)),
         ),
         _buildDestinationTile(
           title: 'RPG Idle Realm',
           subtitle: _mining.active ? 'Mining Lv ${_mining.level}, earning now' : 'Mining Lv ${_mining.level} (more skills coming)',
           icon: Icons.fort_outlined,
           color: const Color(0xFF03DAC6),
-          onTap: () => setState(() => _currentZoneIndex = 2),
+          onTap: () => go(() => _openPlace(PlazaPlace.rpgIdleRealm)),
         ),
         _buildDestinationTile(
           title: 'Plaza Foundations',
           subtitle: 'Low-poly scene, figures & companions — baked renders',
           icon: Icons.landscape_outlined,
           color: const Color(0xFFFFB74D),
-          onTap: () => Navigator.of(context).push(
-            MaterialPageRoute(builder: (_) => const PlazaSceneScreen()),
-          ),
+          onTap: () => go(() => _openPlace(PlazaPlace.plazaFoundations)),
         ),
       ],
     );
