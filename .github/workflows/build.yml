@@ -29,7 +29,8 @@ jobs:
         run: >
           flutter analyze --fatal-infos --fatal-warnings
           lib/plaza_topdown_screen.dart lib/src/plaza_topdown.dart
-          lib/src/plaza_places.dart
+          lib/src/plaza_places.dart lib/src/plaza_walk.dart
+          test/plaza_walk_test.dart test/plaza_walk_view_test.dart
           test/plaza_topdown_test.dart test/plaza_topdown_screen_test.dart
           test/plaza_map_tap_test.dart test/plaza_map_home_test.dart
       - name: Plaza data + Arcade + top-down tests
@@ -40,6 +41,8 @@ jobs:
         run: >
           flutter test test/plaza_map_tap_test.dart test/plaza_map_home_test.dart
           test/omni_plaza_node_test.dart
+      - name: Slice A walk (operator moves, Halo lives on its own)
+        run: flutter test test/plaza_walk_test.dart test/plaza_walk_view_test.dart
   android:
     name: Android arm64 (test build, debug key)
     runs-on: ubuntu-latest
