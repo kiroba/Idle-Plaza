@@ -3,8 +3,12 @@
 /// Plain Dart. Idle Plaza keeps its own minimal player key for Spades: a
 /// 32-byte Ed25519 seed made once on this phone and stored the same way the
 /// app stores its other local data (the Idle Plaza key-value store; see
-/// [SpadesKeySlot] and `IdleStoreSpadesKeySlot`). [SpadesIdentity.loadOrCreate]
-/// reads it, or makes and saves a new one on first use.
+/// [SpadesKeySlot] and `IdleStoreSpadesKeySlot`).
+/// [SpadesIdentity.loadExisting] reads it and never creates one;
+/// [SpadesIdentity.createAndSave] is the separate, explicit first-time
+/// creation. A saved value that cannot be read or understood is never
+/// replaced silently: loading stops with a [SpadesIdentityError] and the
+/// saved bytes are left exactly as they were, so recovery stays possible.
 ///
 /// TODO(identity): migrate to omni_identity_kit once that package exists,
 /// so Spades uses the same player key as the rest of the Omniverse. Until
@@ -17,13 +21,46 @@ import 'package:cryptography/cryptography.dart';
 
 /// Where the player key's seed is kept. The app backs it with the Idle
 /// Plaza key-value store; tests use [MemorySpadesKeySlot].
+///
+/// Implementations must throw when storage cannot be read or written.
+/// Returning null means "nothing was ever saved here" and nothing else:
+/// a read failure reported as null would look like a first launch and
+/// mint a replacement identity over the real one.
 abstract class SpadesKeySlot {
   Future<String?> read();
   Future<void> write(String value);
 }
 
-/// An in-memory key slot (tests, and a fallback when there is no storage:
-/// the key then lasts until the app closes).
+/// Why a saved Spades identity could not be loaded or created.
+enum SpadesIdentityProblem {
+  /// Something is saved, but it is not a readable 32-byte seed.
+  corruptSaved,
+
+  /// The saved seed could not be read at all.
+  readFailed,
+
+  /// A new seed could not be saved (or could not be read back) intact.
+  writeFailed,
+}
+
+/// A saved Spades identity that must not be silently replaced.
+///
+/// [message] is plain words for the player; [cause] is the storage error
+/// underneath, when there is one. Throwing this never changes what is
+/// saved.
+class SpadesIdentityError implements Exception {
+  const SpadesIdentityError(this.problem, this.message, {this.cause});
+
+  final SpadesIdentityProblem problem;
+  final String message;
+  final Object? cause;
+
+  @override
+  String toString() => message;
+}
+
+/// An in-memory key slot (tests only: a key kept here lasts until the
+/// app closes, so the app itself never falls back to it).
 class MemorySpadesKeySlot implements SpadesKeySlot {
   MemorySpadesKeySlot([this.value]);
 
@@ -84,27 +121,94 @@ class SpadesIdentity {
   /// The key-value store key the seed is saved under.
   static const String storeKey = 'spades.identity.v1';
 
-  /// This phone's Spades player: the seed in [slot] (64 hex), or a fresh
-  /// random seed that is saved to [slot] first. A slot holding something
-  /// unreadable is replaced with a new key.
-  static Future<SpadesIdentity> loadOrCreate(
+  /// This phone's saved Spades player, or null when nothing was ever
+  /// saved in [slot] (a genuine first use).
+  ///
+  /// Never creates or overwrites anything. A saved value that is not a
+  /// readable seed throws [SpadesIdentityError] with
+  /// [SpadesIdentityProblem.corruptSaved], and a storage read failure
+  /// throws with [SpadesIdentityProblem.readFailed] — neither is treated
+  /// as "no identity yet", because replacing the key would silently make
+  /// this phone a different player.
+  static Future<SpadesIdentity?> loadExisting(
     SpadesKeySlot slot, {
     String displayName = '',
   }) async {
-    String? saved;
-    try {
-      saved = await slot.read();
-    } catch (_) {
-      saved = null;
+    final saved = await _readSaved(slot);
+    if (saved == null) return null;
+    if (!isSpadesHex(saved, 64)) {
+      throw const SpadesIdentityError(
+        SpadesIdentityProblem.corruptSaved,
+        'Your saved Spades player key could not be read, so it was left '
+        'exactly as it is and no new key was made. This phone cannot '
+        'host, join, or watch a table until that key is recovered.',
+      );
     }
-    if (isSpadesHex(saved, 64)) {
-      return fromSeed(spadesUnhex(saved!), displayName: displayName);
-    }
+    return fromSeed(spadesUnhex(saved), displayName: displayName);
+  }
+
+  /// Explicit first-time creation: makes a fresh random seed, saves it to
+  /// [slot], and reads it back to prove it stuck before returning it.
+  ///
+  /// Refuses to overwrite anything already saved: a readable saved key is
+  /// loaded and returned unchanged, and an unreadable one throws
+  /// [SpadesIdentityProblem.corruptSaved] with its bytes untouched.
+  /// Replacing an existing identity is a deliberate recovery choice, not
+  /// something creation does on the side. A write that fails, or that
+  /// cannot be read back intact, throws
+  /// [SpadesIdentityProblem.writeFailed] instead of handing out a key
+  /// this phone would not recognize next launch.
+  static Future<SpadesIdentity> createAndSave(
+    SpadesKeySlot slot, {
+    String displayName = '',
+  }) async {
+    final existing = await loadExisting(slot, displayName: displayName);
+    if (existing != null) return existing;
     final seedHex = randomSpadesHex(32);
     try {
       await slot.write(seedHex);
-    } catch (_) {}
+    } catch (e) {
+      throw SpadesIdentityError(
+        SpadesIdentityProblem.writeFailed,
+        'Your new Spades player key could not be saved on this phone, '
+        'so it was not used. Nothing was changed.',
+        cause: e,
+      );
+    }
+    String? readBack;
+    try {
+      readBack = await slot.read();
+    } catch (e) {
+      throw SpadesIdentityError(
+        SpadesIdentityProblem.writeFailed,
+        'Your new Spades player key could not be read back after '
+        'saving, so it was not used.',
+        cause: e,
+      );
+    }
+    if (readBack != seedHex) {
+      throw const SpadesIdentityError(
+        SpadesIdentityProblem.writeFailed,
+        'Your new Spades player key did not save intact on this phone, '
+        'so it was not used.',
+      );
+    }
     return fromSeed(spadesUnhex(seedHex), displayName: displayName);
+  }
+
+  static Future<String?> _readSaved(SpadesKeySlot slot) async {
+    try {
+      return await slot.read();
+    } on SpadesIdentityError {
+      rethrow;
+    } catch (e) {
+      throw SpadesIdentityError(
+        SpadesIdentityProblem.readFailed,
+        'Your saved Spades player key could not be read, so nothing was '
+        'changed and no new key was made.',
+        cause: e,
+      );
+    }
   }
 
   /// A throwaway identity with a random seed (tests).

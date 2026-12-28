@@ -4,8 +4,12 @@ import 'spades/net/identity.dart';
 /// Idle Plaza's key-value store as the slot for the Spades player key.
 ///
 /// The key is kept exactly like the app's other local data (the same
-/// SQLite key-value table as the saved Spades game and idle progress). If
-/// the store can't open, the key lives in memory for this run only.
+/// SQLite key-value table as the saved Spades game and idle progress),
+/// but reads and writes go through the store's strict path: if storage
+/// cannot open or a query fails, that throws instead of looking like
+/// "no key saved yet". There is deliberately no in-memory fallback — a
+/// key that lives only until the app closes would make this phone a
+/// different player next launch, silently.
 ///
 /// TODO(identity): move to omni_identity_kit when it ships.
 class IdleStoreSpadesKeySlot implements SpadesKeySlot {
@@ -13,7 +17,6 @@ class IdleStoreSpadesKeySlot implements SpadesKeySlot {
 
   final IdleStore _store;
   Future<void>? _opening;
-  String? _memory;
 
   bool get isPersistent => _store.isPersistent;
 
@@ -22,14 +25,12 @@ class IdleStoreSpadesKeySlot implements SpadesKeySlot {
   @override
   Future<String?> read() async {
     await _open();
-    if (!_store.isPersistent) return _memory;
-    return _store.read(SpadesIdentity.storeKey);
+    return _store.readStrict(SpadesIdentity.storeKey);
   }
 
   @override
   Future<void> write(String value) async {
     await _open();
-    _memory = value;
-    await _store.write(SpadesIdentity.storeKey, value);
+    await _store.writeStrict(SpadesIdentity.storeKey, value);
   }
 }

@@ -66,6 +66,38 @@ class _TapLink implements SpadesLink {
   Future<void> close() => inner.close();
 }
 
+/// A key slot whose storage always fails, for identity error tests.
+class _FailingKeySlot implements SpadesKeySlot {
+  _FailingKeySlot({this.failRead = false, this.failWrite = false});
+
+  final bool failRead;
+  final bool failWrite;
+  String? value;
+  int writes = 0;
+
+  @override
+  Future<String?> read() async {
+    if (failRead) throw StateError('storage unavailable');
+    return value;
+  }
+
+  @override
+  Future<void> write(String v) async {
+    writes++;
+    if (failWrite) throw StateError('storage unavailable');
+    value = v;
+  }
+}
+
+/// A key slot that accepts writes but never actually keeps them.
+class _DroppingKeySlot implements SpadesKeySlot {
+  @override
+  Future<String?> read() async => null;
+
+  @override
+  Future<void> write(String v) async {}
+}
+
 LanSpadesTransport lan(SpadesIdentity id, {int port = 0}) => LanSpadesTransport(
   id,
   bindAddress: InternetAddress.loopbackIPv4,
@@ -617,21 +649,112 @@ void main() {
   });
 
   test(
-    'player key: made once, saved in the slot, the same key next time',
+    'player key: first use is explicit, then the same key every time',
     () async {
       final slot = MemorySpadesKeySlot();
-      final a = await SpadesIdentity.loadOrCreate(slot);
+      // Nothing saved yet: loading creates nothing.
+      expect(await SpadesIdentity.loadExisting(slot), isNull);
+      expect(slot.value, isNull);
+      final a = await SpadesIdentity.createAndSave(slot);
       expect(isSpadesHex(slot.value, 64), isTrue);
-      final b = await SpadesIdentity.loadOrCreate(slot);
-      expect(b.pubkeyHex, a.pubkeyHex);
+      final saved = slot.value;
+      final b = await SpadesIdentity.loadExisting(slot);
+      expect(b!.pubkeyHex, a.pubkeyHex);
       final sig = await a.sign([1, 2, 3]);
       expect(await spadesVerify([1, 2, 3], sig, b.pubkeyHex), isTrue);
-      final junk = MemorySpadesKeySlot('not a key');
-      final c = await SpadesIdentity.loadOrCreate(junk);
-      expect(isSpadesHex(junk.value, 64), isTrue);
-      expect(c.pubkeyHex, isNot(a.pubkeyHex));
+      // Creating again never replaces the saved key.
+      final c = await SpadesIdentity.createAndSave(slot);
+      expect(c.pubkeyHex, a.pubkeyHex);
+      expect(slot.value, saved);
     },
   );
+
+  test(
+    'player key: a corrupt saved value stops loading and is not overwritten',
+    () async {
+      for (final corrupt in ['not a key', '', 'A' * 64, 'ab' * 16]) {
+        final slot = MemorySpadesKeySlot(corrupt);
+        await expectLater(
+          SpadesIdentity.loadExisting(slot),
+          throwsA(
+            isA<SpadesIdentityError>().having(
+              (e) => e.problem,
+              'problem',
+              SpadesIdentityProblem.corruptSaved,
+            ),
+          ),
+        );
+        expect(slot.value, corrupt);
+        // Explicit creation refuses to overwrite it too.
+        await expectLater(
+          SpadesIdentity.createAndSave(slot),
+          throwsA(
+            isA<SpadesIdentityError>().having(
+              (e) => e.problem,
+              'problem',
+              SpadesIdentityProblem.corruptSaved,
+            ),
+          ),
+        );
+        expect(slot.value, corrupt);
+      }
+    },
+  );
+
+  test(
+    'player key: a read failure is not a first launch and writes nothing',
+    () async {
+      final slot = _FailingKeySlot(failRead: true);
+      await expectLater(
+        SpadesIdentity.loadExisting(slot),
+        throwsA(
+          isA<SpadesIdentityError>().having(
+            (e) => e.problem,
+            'problem',
+            SpadesIdentityProblem.readFailed,
+          ),
+        ),
+      );
+      await expectLater(
+        SpadesIdentity.createAndSave(slot),
+        throwsA(
+          isA<SpadesIdentityError>().having(
+            (e) => e.problem,
+            'problem',
+            SpadesIdentityProblem.readFailed,
+          ),
+        ),
+      );
+      expect(slot.writes, 0);
+      expect(slot.value, isNull);
+    },
+  );
+
+  test('player key: a write failure is surfaced, never swallowed', () async {
+    final slot = _FailingKeySlot(failWrite: true);
+    await expectLater(
+      SpadesIdentity.createAndSave(slot),
+      throwsA(
+        isA<SpadesIdentityError>().having(
+          (e) => e.problem,
+          'problem',
+          SpadesIdentityProblem.writeFailed,
+        ),
+      ),
+    );
+    expect(slot.value, isNull);
+    // A write that does not stick is caught by the read-back check.
+    await expectLater(
+      SpadesIdentity.createAndSave(_DroppingKeySlot()),
+      throwsA(
+        isA<SpadesIdentityError>().having(
+          (e) => e.problem,
+          'problem',
+          SpadesIdentityProblem.writeFailed,
+        ),
+      ),
+    );
+  });
 
   test('join code: 6 digits from sha256(tableId), the same for everyone', () {
     final id = randomSpadesHex(16);
