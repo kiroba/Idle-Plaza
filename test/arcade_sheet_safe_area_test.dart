@@ -21,6 +21,12 @@ void main() {
     addTearDown(tester.view.reset);
   }
 
+  // The Arcade screen has a vertical list and a horizontal live-tables
+  // strip, so name the vertical one when scrolling.
+  Finder vertical() => find.byWidgetPredicate(
+        (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
+      );
+
   Future<void> openArcadeTab(WidgetTester tester) async {
     await tester.pumpWidget(const MaterialApp(home: IdlePlazaHome()));
     await tester.pumpAndSettle();
@@ -62,7 +68,8 @@ void main() {
       (tester) async {
     setPhoneViewport(tester);
     await openArcadeTab(tester);
-    await tester.scrollUntilVisible(find.text('OmniBrawler'), 200);
+    await tester.scrollUntilVisible(find.text('OmniBrawler'), 200,
+        scrollable: vertical().first);
     await tester.tap(find.text('OmniBrawler'));
     await tester.pumpAndSettle();
     // Exact text: textContaining also matches the Text's inner RichText.
@@ -72,7 +79,7 @@ void main() {
     );
     // The sheet is the topmost scrollable; the Arcade list sits behind it.
     await tester.scrollUntilVisible(lastLine, 200,
-        scrollable: find.byType(Scrollable).last);
+        scrollable: vertical().last);
     await tester.pumpAndSettle();
     final rect = tester.getRect(lastLine);
     // Logical viewport is 800 tall; the nav bar takes the bottom 48.
@@ -83,14 +90,15 @@ void main() {
       (tester) async {
     setPhoneViewport(tester);
     await openArcadeTab(tester);
-    await tester.scrollUntilVisible(find.text('9x9'), 200);
+    await tester.scrollUntilVisible(find.text('9x9'), 200,
+        scrollable: vertical().first);
     await tester.tap(find.text('9x9'));
     await tester.pumpAndSettle();
     final lastLine =
         find.text('A run: Waking → Descent → Learning → Deep → Heart → Leaving.');
     // The sheet is the topmost scrollable; the Arcade list sits behind it.
     await tester.scrollUntilVisible(lastLine, 200,
-        scrollable: find.byType(Scrollable).last);
+        scrollable: vertical().last);
     await tester.pumpAndSettle();
     final rect = tester.getRect(lastLine);
     expect(rect.bottom, lessThanOrEqualTo(800 - 48));
