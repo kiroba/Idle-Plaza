@@ -41,6 +41,8 @@ jobs:
         run: >
           flutter test test/plaza_map_tap_test.dart test/plaza_map_home_test.dart
           test/omni_plaza_node_test.dart
+      - name: Arcade sheets clear the nav bar on a 360 px phone
+        run: flutter test test/arcade_sheet_safe_area_test.dart
       - name: Slice A walk (operator moves, Halo lives on its own)
         run: flutter test test/plaza_walk_test.dart test/plaza_walk_view_test.dart
   android:

@@ -140,23 +140,30 @@ class _PlazaBigScreenState extends State<PlazaBigScreen> with _HoldsLiveTables {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Row(
-                children: [
-                  for (final p in PlazaBigScreenPanel.values)
-                    Padding(
-                      padding: const EdgeInsets.only(right: 6),
-                      child: Text(
-                        plazaPanelTitle(p),
-                        style: TextStyle(
-                          fontSize: 10,
-                          fontWeight: p == _panel
-                              ? FontWeight.bold
-                              : FontWeight.normal,
-                          color: p == _panel ? _teal : Colors.white38,
+              // Scale the tab titles down rather than overflow on a
+              // narrow phone (360 px wide overflowed by 23 px).
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    for (final p in PlazaBigScreenPanel.values)
+                      Padding(
+                        padding: const EdgeInsets.only(right: 6),
+                        child: Text(
+                          plazaPanelTitle(p),
+                          style: TextStyle(
+                            fontSize: 10,
+                            fontWeight: p == _panel
+                                ? FontWeight.bold
+                                : FontWeight.normal,
+                            color: p == _panel ? _teal : Colors.white38,
+                          ),
                         ),
                       ),
-                    ),
-                ],
+                  ],
+                ),
               ),
               const SizedBox(height: 3),
               AnimatedSwitcher(
