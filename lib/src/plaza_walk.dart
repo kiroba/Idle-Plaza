@@ -50,10 +50,12 @@ class PlanPoint {
   String toString() => '(${x.toStringAsFixed(2)}, ${y.toStringAsFixed(2)})';
 }
 
-/// Where a figure may stand: the ring of floor between the seed's
-/// keep-clear disc and the Plaza's outer edge.
+/// Where a figure may stand: the floor between the desk and the Plaza's
+/// outer edge. Since the Nov 22 seed layout the visitor zone (desk circle
+/// to plaza circle) is walkable: visitors approach the desk from any side.
+/// Only the desk itself is solid.
 class WalkArea {
-  /// Radius of the seed's keep-clear disc (nobody walks into the desk).
+  /// Radius of the desk circle (nobody walks into the desk).
   final double innerRadius;
 
   /// Radius of the Plaza floor's edge.
@@ -63,9 +65,10 @@ class WalkArea {
     : assert(innerRadius >= 0),
       assert(outerRadius > innerRadius);
 
-  /// The walk area of [plan]: from the model's seed disc to its outer ring.
+  /// The walk area of [plan]: from the model's desk circle to its outer
+  /// ring.
   factory WalkArea.of(PlazaTopDownPlan plan) => WalkArea(
-    innerRadius: plan.seed.circle!.radius,
+    innerRadius: plan.desk.circle!.radius,
     outerRadius: plan.outerRadius,
   );
 
@@ -339,15 +342,17 @@ class PlazaWalk {
 
   PlazaWalk._(this.area, this.operator, this.halo);
 
-  /// The operator starts on Ring 1's middle, on the walkway of the Arcade's
-  /// avenue (Games), facing out; the Halo starts beside them.
+  /// The operator arrives where the model says (Nov 22, RULED): on the
+  /// plaza circle's rim, facing the desk. The Halo starts beside them.
   factory PlazaWalk.start(PlazaTopDownPlan plan, {int haloSeed = 7}) {
     final area = WalkArea.of(plan);
-    final av = plan.layout.avenues.byIdOrLegacy(plan.arcadeAddress.avenue);
-    final h = plan.geometry.heading(av.index);
-    final rho = plan.geometry.ringMidRadius(1);
-    final facing = PlanPoint(h.x, h.y).unit;
-    final start = area.clamp(facing * rho, bodyRadius: 0.5);
+    final arr = plan.arrival;
+    final t = arr.facingDeg * math.pi / 180;
+    final facing = PlanPoint(math.sin(t), math.cos(t)).unit;
+    final start = area.clamp(
+      PlanPoint(arr.position.x, arr.position.y),
+      bodyRadius: 0.5,
+    );
     final op = PlazaOperator(position: start, facing: facing);
     final right = PlanPoint(facing.y, -facing.x);
     final halo = Halo(

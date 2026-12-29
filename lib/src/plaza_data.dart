@@ -4,14 +4,14 @@
 /// Every Plaza fact this app shows (avenue names and order, the Arcade's
 /// address, which ring spots are the Omniverse's own frontage) is read from
 /// `package:omni_plaza_model`, the pure-Dart model in The-Omniverse
-/// (packages/omni_plaza_model, pinned in pubspec.yaml to commit 34361cd,
-/// PR #152). Nothing here keeps its own avenue or storefront table: when
+/// (packages/omni_plaza_model, pinned in pubspec.yaml to commit 9233254,
+/// PR #154, the Nov 22 seed layout). Nothing here keeps its own avenue or storefront table: when
 /// the model changes, the app follows on the next pin bump.
 ///
 /// What stays app-side, on purpose:
 /// * [omniMindReservedRings]: Kiro's Dec 26, 2026 ruling (Ring 0 and Ring 1
 ///   are reserved for OmniMind-operated / OmniMind-created shops, the
-///   Omniverse's own). The model at 34361cd does not carry it yet, so the
+///   Omniverse's own). The model at 9233254 does not carry it yet, so the
 ///   app holds this one rule until the model does. Ring 0 has no address
 ///   in the model (rings start at 1; the centre is the seed), so Ring 0
 ///   is listed for the ruling's sake and matches no address.

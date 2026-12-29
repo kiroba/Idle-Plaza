@@ -60,7 +60,10 @@ void main() {
     final g = await tester.startGesture(stick);
     await g.moveBy(const Offset(0, -20));
     await g.moveBy(const Offset(0, -30));
-    await frames(tester, 60); // about a second
+    // You arrive on the south rim facing the desk (Nov 22), so about half a
+    // second north is clear floor; a full second would reach the desk and
+    // stop there.
+    await frames(tester, 30);
     expect(walk.operator.position.y, greaterThan(start.y + 1));
     expect(walk.operator.moving, isTrue);
 

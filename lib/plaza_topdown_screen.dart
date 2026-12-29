@@ -67,6 +67,9 @@ const Color _muted = Color(0xFF9EA3B8);
 const Color _operatorFill = Color(0xFFF4F1EA);
 const Color _operatorEdge = Color(0xFF0F0F1A);
 const Color _halo = Color(0xFF8FF5E4);
+const Color _visitorLine = Color(0x806200EE);
+const Color _deskDivider = Color(0xCCFFFFFF);
+const Color _arrival = Color(0xFFFF8A65);
 
 /// The map as its own screen (step zero's route; kept for tests and for a
 /// host that wants the map full-screen). The app home embeds [PlazaMapView]
@@ -509,6 +512,12 @@ class _Legend extends StatelessWidget {
                 text: 'OmniMind shops (Ring 0 + Ring 1)',
               ),
               const _Key(color: _openLine, filled: false, text: 'Open spots'),
+              const _Key(
+                color: _deskFill,
+                filled: true,
+                text: 'Desk: Info · User Stats · Connections',
+              ),
+              const _Key(color: _arrival, filled: true, text: 'Arrival'),
             ],
           ),
           const SizedBox(height: 4),
@@ -646,12 +655,54 @@ class PlazaTopDownPainter extends CustomPainter {
         ..strokeWidth = 2
         ..color = _seedRim,
     );
+    // Visitor zone (Nov 22): the walkable ring between the desk and the
+    // plaza circle. A soft inner line marks where the desk's counter is.
+    final vz = plan.visitorZone.circle!;
     canvas.drawCircle(
       centre,
-      plan.desk.circle!.radius * scale,
-      Paint()..color = _deskFill,
+      (vz.innerRadius + 0.6) * scale,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1
+        ..color = _visitorLine,
     );
-    _text(canvas, 'Seed · Desk', centre, 10, Colors.white, bold: true);
+    final deskR = plan.desk.circle!.radius;
+    canvas.drawCircle(centre, deskR * scale, Paint()..color = _deskFill);
+    // The desk's 3 thirds (Info, User Stats, Connections), from the model.
+    final divider = Paint()
+      ..strokeWidth = 1.2
+      ..color = _deskDivider;
+    for (final sec in plan.deskSectors) {
+      final t = sec.startDeg * math.pi / 180;
+      canvas.drawLine(
+        centre,
+        at(deskR * math.sin(t), deskR * math.cos(t)),
+        divider,
+      );
+      final f = sec.facingDeg * math.pi / 180;
+      _text(
+        canvas,
+        deskRoleShort(sec.role.label),
+        at(deskR * 0.55 * math.sin(f), deskR * 0.55 * math.cos(f)),
+        8,
+        Colors.white,
+        bold: true,
+      );
+    }
+
+    // Arrival (Nov 22): on the rim, facing the desk. A small arrow.
+    final arr = plan.arrival;
+    final ap = at(arr.position.x, arr.position.y);
+    final ft = arr.facingDeg * math.pi / 180;
+    final fwd = Offset(math.sin(ft), -math.cos(ft));
+    final side = Offset(-fwd.dy, fwd.dx);
+    final tip = ap + fwd * 7;
+    final arrow = Path()
+      ..moveTo(tip.dx, tip.dy)
+      ..lineTo((ap - fwd * 5 + side * 6).dx, (ap - fwd * 5 + side * 6).dy)
+      ..lineTo((ap - fwd * 5 - side * 6).dx, (ap - fwd * 5 - side * 6).dy)
+      ..close();
+    canvas.drawPath(arrow, Paint()..color = _arrival);
 
     // Storefront spots.
     for (final z in plan.storefronts) {
