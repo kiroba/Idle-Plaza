@@ -11,8 +11,9 @@ void main() {
   group('walk area comes from the model', () {
     final area = WalkArea.of(plan);
 
-    test('seed disc to outer ring', () {
-      expect(area.innerRadius, plan.seed.circle!.radius);
+    test('desk circle to outer ring (visitor zone is walkable)', () {
+      expect(area.innerRadius, plan.desk.circle!.radius);
+      expect(area.innerRadius, plan.visitorZone.circle!.innerRadius);
       expect(area.outerRadius, plan.outerRadius);
     });
 
@@ -29,12 +30,19 @@ void main() {
   });
 
   group('start', () {
-    test('operator starts on Ring 1 on the Arcade avenue, Halo beside', () {
+    test('operator arrives on the plaza rim facing the desk, Halo beside', () {
       final w = PlazaWalk.start(plan);
+      final arr = plan.arrival;
+      expect(w.operator.position.x, closeTo(arr.position.x, 1e-6));
+      expect(w.operator.position.y, closeTo(arr.position.y, 1e-6));
       expect(
         w.operator.position.length,
-        closeTo(plan.geometry.ringMidRadius(1), 1e-6),
+        closeTo(plan.geometry.plazaCircleRadius, 1e-6),
       );
+      // Facing points at the desk (the seed).
+      final toDesk = (PlanPoint.zero - w.operator.position).unit;
+      expect(w.operator.facing.x, closeTo(toDesk.x, 1e-9));
+      expect(w.operator.facing.y, closeTo(toDesk.y, 1e-9));
       final d = w.halo.position.distanceTo(w.operator.position);
       expect(d, greaterThan(0.5));
       expect(d, lessThan(2.5));

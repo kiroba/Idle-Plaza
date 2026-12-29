@@ -21,6 +21,12 @@
 ///   seed), so Ring 0 is reported in [ring0HasZone] and drawn as nothing.
 /// * The Arcade is the one OmniMind shop built so far: L0 / Games / Ring 1,
 ///   from `Frontage.arcade`, with its portals inside it.
+/// * Nov 22 seed layout (model 9233254, RULED): the plaza circle is 2x the
+///   desk, the visitor zone is the ring between them (walkable, 360
+///   degrees), the desk is split in 3 thirds (Info, User Stats,
+///   Connections), and you arrive on the rim facing the desk. Which way
+///   the thirds point and which rim point you land on are PROVISIONAL in
+///   the model.
 /// * Every other spot is drawn as an unbuilt spot. Who builds what where in
 ///   Ring 0/1 is OmniMind's code, later; this file never decides it.
 /// ============================================================================
@@ -32,8 +38,10 @@ import 'package:omni_plaza_model/omni_plaza_model.dart'
     show
         AvenueTable,
         CircleShape,
+        DeskSector,
         Frontage,
         PlazaAddress,
+        PlazaArrival,
         PlazaGeometry,
         PlazaLayout,
         PlazaZone,
@@ -118,6 +126,18 @@ class PlazaTopDownPlan {
   List<PlazaZone> get avenues => _of(ZoneKind.avenue).toList();
   List<PlazaZone> get storefronts => _of(ZoneKind.storefront).toList();
   List<PlazaZone> get portals => _of(ZoneKind.portal).toList();
+
+  /// The visitor zone: desk circle to plaza circle, all 360 degrees.
+  PlazaZone get visitorZone => _of(ZoneKind.visitorZone).single;
+
+  /// The desk's 3 thirds, in role order (Info, User Stats, Connections).
+  List<PlazaZone> get deskThirds => _of(ZoneKind.deskSector).toList();
+
+  /// The model's 3 desk NPC sectors (role, bearings), same order.
+  List<DeskSector> get deskSectors => geometry.deskSectors;
+
+  /// Where a visitor lands: on the plaza rim, facing the desk.
+  PlazaArrival get arrival => geometry.arrival;
 
   /// Radius of the outermost ring (plan units).
   double get outerRadius => geometry.ringOuterRadius(layout.ringCount);
@@ -212,6 +232,14 @@ double topDownLabelAngle(double bearingDeg) {
   if (deg < -90) deg += 180;
   return deg * math.pi / 180;
 }
+
+/// The short word the map prints in a desk third (the third is small):
+/// Info, Stats, Conn. The legend and the model keep the full role names.
+String deskRoleShort(String label) => switch (label) {
+  'User Stats' => 'Stats',
+  'Connections' => 'Conn.',
+  _ => label,
+};
 
 /// Shape helpers the painter uses, kept here so they are tested in pure Dart.
 extension TopDownShape on PlazaZone {

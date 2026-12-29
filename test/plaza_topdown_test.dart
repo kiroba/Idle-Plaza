@@ -118,4 +118,48 @@ void main() {
       }
     });
   });
+
+  group('Nov 22 seed layout (model 9233254)', () {
+    final plan = PlazaTopDownPlan();
+
+    test('plaza circle is 2x the desk; visitor zone fills the gap', () {
+      final desk = plan.desk.circle!.radius;
+      expect(plan.seed.circle!.radius, closeTo(2 * desk, 1e-9));
+      final vz = plan.visitorZone.circle!;
+      expect(vz.innerRadius, desk);
+      expect(vz.radius, plan.seed.circle!.radius);
+    });
+
+    test('desk has 3 thirds in role order', () {
+      expect(plan.deskThirds.length, 3);
+      expect(plan.deskSectors.map((s) => s.role.label).toList(), [
+        'Info',
+        'User Stats',
+        'Connections',
+      ]);
+      expect(
+        plan.deskSectors.map((s) => deskRoleShort(s.role.label)).toList(),
+        ['Info', 'Stats', 'Conn.'],
+      );
+    });
+
+    test('arrival is on the rim, facing the desk', () {
+      final a = plan.arrival;
+      expect(
+        a.position.distanceFromSeed,
+        closeTo(plan.seed.circle!.radius, 1e-9),
+      );
+      expect(model.PlazaGeometry.p0.lawViolations(plan.layout), isEmpty);
+    });
+
+    test('Level 0 frontage never rotates', () {
+      expect(model.Frontage.arcade.rotates, isFalse);
+      final l0 = model.Frontage(
+        address: model.PlazaAddress.parse('L0/market/R1/right'),
+        kind: model.FrontageKind.shop,
+        variants: ['a', 'b'],
+      );
+      expect(l0.rotates, isFalse);
+    });
+  });
 }
